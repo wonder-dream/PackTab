@@ -214,6 +214,9 @@
       <button v-if="showToolbarButton" title="工具箱" @click="toolbarDialogVisible = true">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" /></svg>
       </button>
+      <button title="切换主题与角色" @click="openThemeSwitcher(false)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 0 0 0 18h1.5a2.5 2.5 0 0 0 0-5H12a1.5 1.5 0 0 1 0-3h4a5 5 0 0 0 0-10z"/><circle cx="7.5" cy="10.5" r="1.2"/><circle cx="10.5" cy="7.5" r="1.2"/><circle cx="15" cy="7.5" r="1.2"/></svg>
+      </button>
       <button title="专注模式 (Alt+Z)" @click="toggleZenMode">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.8"/></svg>
       </button>
@@ -231,27 +234,24 @@
       @item-click="handleToolbarClick"
     />
 
-    <!-- 企划选择弹窗 -->
-    <div v-if="projectDialogVisible" class="project-modal" @click="closeProjectDialog">
-      <div class="project-modal-content" :style="toolbarBackgroundStyle" @click.stop>
-        <div class="project-header">
-          <button class="project-back-btn" @click.stop="goBackToToolbarFromProject" title="返回工具箱">
-            <img :src="APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'back.png'" alt="返回" class="back-icon" draggable="false" />
-          </button>
-                  </div>
-        <div v-if="allPacks.length" class="project-grid">
-          <div v-for="pack in allPacks" :key="pack.id" class="project-item"
-               :class="{ active: currentProject === pack.id }" @click="chooseProject(pack.id)">
-            <img :src="assetUrl(pack.assets.logo)" :alt="pack.shortName || pack.name" class="project-logo" draggable="false" />
-            <span class="project-name">{{ pack.shortName || pack.name }}</span>
-          </div>
-        </div>
-        <el-empty v-else class="project-empty" description="暂未安装任何资源包，请前往设置" :image-size="80">
-          <p class="project-empty-hint">导入本地 .zip 资源包，或订阅远程资源包源后再切换企划。</p>
-          <el-button type="primary" plain @click="openOptionsPage">打开设置页</el-button>
-        </el-empty>
-      </div>
-    </div>
+    <!-- 主题与角色一体化切换弹窗 -->
+    <PackThemeModal
+      :visible="projectDialogVisible"
+      :show-back="projectOpenedFromToolbar"
+      :back-icon="APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL + 'back.png'"
+      :background-style="toolbarBackgroundStyle"
+      :packs="allPacks"
+      :current-project="currentProject"
+      :current-pack="currentPack"
+      :members="members"
+      :selected-member="selectMember"
+      :asset-url="assetUrl"
+      @close="closeProjectDialog"
+      @back="goBackToToolbarFromProject"
+      @select-pack="chooseProject"
+      @select-member="chooseMember"
+      @open-packs="openPacksStudio"
+    />
             
     <!-- 书签管理模态框（组件） -->
     <BookmarkManager
@@ -339,6 +339,7 @@ import TodoWidget from '/components/TodoWidget.vue'
 import { usePackView } from '/src/packs/usePackView.js'
 import { resolveCapabilities, createDefaultEffectRegistry } from '/src/framework/index'
 import ToolbarModal from '/components/ToolbarModal.vue'
+import PackThemeModal from '/components/PackThemeModal.vue'
 import BookmarkManager from '/components/BookmarkManager.vue'
 import LiveModal from '/components/LiveModal.vue'
 import BottomBookmarkBar from '/components/BottomBookmarkBar.vue'
@@ -373,7 +374,7 @@ function homeSettings(payload) {
 
 export default {
   name: "NewTab",
-  components: { SearchBar, QuickLinksGrid, TodoWidget, ToolbarModal, BookmarkManager, LiveModal, BottomBookmarkBar },
+  components: { SearchBar, QuickLinksGrid, TodoWidget, ToolbarModal, PackThemeModal, BookmarkManager, LiveModal, BottomBookmarkBar },
   setup() {
     const { selectedMember, ...view } = usePackView({ includeLogos: true });
     return { ...view, selectMember: selectedMember, effectRegistry: createDefaultEffectRegistry() };
@@ -440,12 +441,13 @@ export default {
       versionDialogVisible: false,
       versionText: '',
       versionInfo: null,
-      // 企划选择弹窗
+      // 主题与角色一体化切换弹窗
       projectDialogVisible: false,
+      projectOpenedFromToolbar: false,
       baseToolbarItems: [
         { id: 1, action: 'bookmark', title: '书签', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'collect.png' },
         { id: 2, action: 'live', title: 'イベント·ライブ', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'Live.png' },
-        { id: 3, action: 'project', title: '切换企划', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'changeProject.png' },
+        { id: 3, action: 'project', title: '主题与角色', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'changeProject.png' },
         { id: 4, action: 'gallery', title: '本地图库', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'gallery.png' },
         { id: 5, action: 'version', title: '版本更新信息', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'versionUpdate.png' },
         { id: 6, action: 'pending', title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' },
@@ -965,7 +967,7 @@ export default {
         this.localGalleryDialogVisible = true;
       } else if (action === 'project') {
         this.toolbarDialogVisible = false;
-        this.projectDialogVisible = true;
+        this.openThemeSwitcher(true);
       } else if (action === 'version') {
         this.toolbarDialogVisible = false;
         this.openVersionModal();
@@ -1353,24 +1355,34 @@ export default {
       return getDefaultMemberByProject(this.currentProject);
     },
 
-    // 关闭企划弹窗
+    // 打开主题与角色一体化切换弹窗
+    openThemeSwitcher(fromToolbar = false) {
+      this.projectOpenedFromToolbar = Boolean(fromToolbar);
+      this.projectDialogVisible = true;
+    },
+    // 关闭主题与角色切换弹窗
     closeProjectDialog() {
       this.projectDialogVisible = false;
+      this.projectOpenedFromToolbar = false;
     },
-    // 零资源包时从切换企划弹窗直达设置页
-    openOptionsPage() {
+    // 跳转设置页（支持可选 hash）
+    openOptionsPage(hash = '') {
+      const target = typeof hash === 'string' && hash ? `options.html${hash.startsWith('#') ? hash : '#' + hash}` : 'options.html';
       const url = (typeof chrome !== 'undefined' && chrome?.runtime?.getURL)
-        ? chrome.runtime.getURL('options.html')
-        : 'options.html';
+        ? chrome.runtime.getURL(target)
+        : target;
       window.open(url, '_blank', 'noopener,noreferrer');
       this.closeProjectDialog();
     },
-    // 选择企划
+    // 从主题切换弹窗直达资源包工作台
+    openPacksStudio() {
+      this.openOptionsPage('#packs');
+    },
+    // 选择企划（不关闭弹窗，方便继续选择该企划下的角色）
     chooseProject(project) {
       const normalized = normalizeProject(project);
       if (normalized === this.currentProject) {
-        this.closeProjectDialog();
-        return; // 已是当前企划，不处理
+        return;
       }
       const newDefaultMember = getDefaultMemberByProject(normalized);
       storage.set(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT, normalized);
@@ -1380,7 +1392,15 @@ export default {
         currentProject: normalized,
         memberName: newDefaultMember
       });
-      this.closeProjectDialog();
+    },
+    // 在当前企划下切换角色（实时预览壁纸，不关闭弹窗，同步其他标签页）
+    chooseMember(memberName) {
+      if (!this.members.some(m => m.name === memberName)) return;
+      this.handleThemeChange(memberName, true);
+      notifyNewTab('THEME_CHANGE', {
+        currentProject: this.currentProject,
+        memberName
+      });
     }
   },
   watch: {
@@ -1569,10 +1589,6 @@ export default {
 .nav-scroll { flex: 1 1 auto; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .nav-scroll::-webkit-scrollbar { display: none; }
 .nav-members { display: inline-flex; align-items: center; }
-
-/* 零资源包时切换企划弹窗的友好提示 */
-.project-empty { padding: 12px 0 20px; }
-.project-empty-hint { margin: 8px 0 0; font-size: 13px; color: rgba(255, 255, 255, 0.75); text-align: center; }
 
 /* 恢复为默认导航样式，无额外自定义容器 */
 
@@ -2449,21 +2465,6 @@ html, body, #app {  /*清除自带外边框*/
   height: 24px;
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.2));
 }
-
-/* 企划选择弹窗样式（与其它模态一致的毛玻璃风格，尺寸更大） */
-.project-modal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.5); backdrop-filter: blur(12px) saturate(1.5); -webkit-backdrop-filter: blur(12px) saturate(1.5); display: flex; align-items: center; justify-content: center; z-index: 9999; }
-.project-modal-content { width: 75vw; height: 70vh; border-radius: 16px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4); overflow: hidden; display: flex; flex-direction: column; position: relative; }
-.project-modal-content::before { content: ''; position: absolute; inset: 0; background: rgba(0, 0, 0, 0.35); z-index: 1; border-radius: 16px; pointer-events: none; }
-.project-header { background: transparent; border: none; box-shadow: none; padding: 0; height: 0; display: block; position: relative; z-index: 2; }
-.project-back-btn { position: absolute; left: 16px; top: 50%; transform: translateY(-50%); background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.2); color: #fff; cursor: pointer; transition: all 0.3s ease; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; border-radius: 50%; z-index: 3; }
-.project-back-btn:hover { background: rgba(255, 255, 255, 0.2); transform: translateY(-50%) scale(1.08); }
-.project-back-btn .back-icon { width: 20px; height: 20px; filter: brightness(0) invert(1); }
-.project-grid { flex: 1; overflow: auto; position: relative; z-index: 2; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding: 24px; background: rgba(255, 255, 255, 0.08); backdrop-filter: blur(15px) saturate(1.5); -webkit-backdrop-filter: blur(15px) saturate(1.5); place-content: center; align-content: safe center; justify-items: center; align-items: center; }
-.project-item { background: rgba(255, 255, 255, 0.18); border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 12px; padding: 30px 20px; display: flex; flex-direction: column; align-items: center; cursor: pointer; transition: all 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94); position: relative; overflow: hidden; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.4); }
-.project-item:hover { transform: translateY(-3px) scale(1.02); background: rgba(255, 255, 255, 0.25); backdrop-filter: blur(22px) saturate(1.8); -webkit-backdrop-filter: blur(22px) saturate(1.8); border-color: rgba(255, 255, 255, 0.5); box-shadow: 0 8px 25px rgba(0, 0, 0, 0.25), 0 0 20px rgba(255, 255, 255, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.5); }
-.project-item.active { box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.35) inset; }
-.project-logo { width: 260px; height: auto; object-fit: contain; filter: drop-shadow(0 4px 12px rgba(0,0,0,0.25)); }
-.project-name { margin-top: 12px; color: #fff; font-weight: 600; text-shadow: 0 1px 3px rgba(0,0,0,0.45); font-size: 16px; }
 
 /* 本地图库样式 */
 .gallery-header { font-weight: 600; font-size: 18px; }
