@@ -184,7 +184,7 @@ export async function updateBookmarkInStore(bookmarkId, { url, title, icon, isCu
   });
 }
 
-export async function reorderBookmarksInStore(fromIndex, toIndex) {
+export async function reorderBookmarksInStore(fromIndex, toIndex, expectedId) {
   return withBookmarkLock(async () => {
     const read = readBookmarksStrict();
     if (!read.ok) {
@@ -195,6 +195,10 @@ export async function reorderBookmarksInStore(fromIndex, toIndex) {
     const isValidIndex = (value) => Number.isInteger(value) && value >= 0 && value < latest.length;
     if (!isValidIndex(fromIndex) || !isValidIndex(toIndex)) {
       return { reordered: false, bookmarks: latest, reason: 'invalid_index' };
+    }
+    // 等待跨页锁时列表可能已改变，不能误移同位置的另一条书签。
+    if (expectedId !== undefined && String(latest[fromIndex].id) !== String(expectedId)) {
+      return { reordered: false, bookmarks: latest, reason: 'stale_index' };
     }
     if (fromIndex === toIndex) {
       return { reordered: true, bookmarks: latest };

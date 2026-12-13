@@ -1,5 +1,6 @@
 <template>
-  <div class="mainStyle" :style="mainStyle">
+  <div class="mainStyle" :style="mainStyle" :class="{ 'has-dock': showDock, 'has-custom-bg': !!backgroundOverride, 'zen-mode': zenMode }">
+    <div class="background-dim" aria-hidden="true"></div>
     <!-- 顶部导航栏（左Logo/右按钮固定，中间可滚动） -->
     <el-menu v-if="currentPack" mode="horizontal" :style="menuStyle" :ellipsis="false">
       <!-- 官方Logo（固定） -->
@@ -34,35 +35,32 @@
       </el-menu-item>
     </el-menu>
     
-    <!-- 时间显示区域 - 输入框上方 -->
-    <div v-if="showTimeDisplay" class="time-container">
-      <div class="time-display">
-        <div class="time-main">{{ currentTime.time }}</div>
-        <div class="time-date">{{ currentTime.date }}</div>
-      </div>
-    </div>
-    
-    <!-- 搜索输入框 -->
-    <div v-if="showSearchBox" class="search-container" :class="[`search-${searchBoxSize}`]">
-      <div class="search-wrapper" :class="{ 'focused': searchFocused }">
-        <div class="search-icon">
-          <img
-              :src="`/utils/${searchEngines[searchIconIndex].name}.png`"
-              :style="{ height: '20px', width: '20px' }"
-              draggable="false"
-          />
-    </div>
-        <input
-            v-model="searchValue"
-            class="search-input"
-            placeholder="Enter键搜索,Tab键切换搜索引擎"
-            ref="searchInput"
-            @focus="handleSearchFocus"
-            @blur="handleSearchBlur"
-        />
-        <div class="search-underline"></div>
-          </div>
-    </div>
+    <main class="dashboard">
+      <section class="home-stack" aria-label="新标签页">
+        <div v-if="showTimeDisplay || home.showGreeting" class="clock-block">
+          <template v-if="showTimeDisplay">
+            <div class="calendar">{{ currentTime.date }}</div>
+            <time class="clock" :class="{ detailed: home.clockShowSeconds }">
+              {{ currentTime.time }}<small v-if="currentTime.period">{{ currentTime.period }}</small>
+            </time>
+          </template>
+          <div v-if="home.showGreeting" class="greeting">{{ currentTime.greeting }}{{ home.userName ? `，${home.userName}` : '' }}</div>
+        </div>
+        <SearchBar v-if="showSearchBox" ref="searchBar" :current-engine="searchEngines[searchIconIndex].name"
+          :size="searchBoxSize" :utils-image-url="APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL"
+          @update:current-engine="selectSearchEngine" />
+        <QuickLinksGrid v-if="home.quickLinksLayout === 'grid'" :bookmarks="bookmarks" :max-bookmarks="maxBookmarks"
+          @open-add="$refs.bookmarkManager.openAddBookmarkDialog()"
+          @edit-bookmark="$refs.bookmarkManager.openAddBookmarkDialog($event)"
+          @delete-bookmark="confirmDelete" @reorder-bookmark="$refs.bookmarkManager.moveBookmark($event)" />
+      </section>
+      <p v-if="home.showDailyQuote" class="daily-quote" :class="{ clickable: !home.customQuote }"
+        :title="home.customQuote ? '' : '点击换一句'" @click="cycleDailyQuote">{{ home.customQuote || currentTime.quote }}</p>
+    </main>
+    <TodoWidget :visible="home.showTodoWidget && !zenMode" />
+    <button v-if="zenMode" class="zen-exit-pill" @click="zenMode = false" title="退出专注模式 (Esc / Alt+Z)">
+      退出专注模式 (Esc)
+    </button>
     <!-- 推文抽屉 -->
     <el-drawer
         v-if="capabilities.feeds.enabled"
@@ -212,8 +210,16 @@
     </el-drawer>
     
     <!-- 工具箱按钮 -->
-    <div v-show="showToolbarButton" class="toolbar-button" @click="toolbarDialogVisible = true">
-      <img :src="APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'ToolList.png'" alt="工具箱" class="toolbar-icon" draggable="false" />
+    <div class="corner-tools">
+      <button v-if="showToolbarButton" title="工具箱" @click="toolbarDialogVisible = true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" /></svg>
+      </button>
+      <button title="专注模式 (Alt+Z)" @click="zenMode = !zenMode">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.8"/></svg>
+      </button>
+      <button title="个性化设置" @click="openOptionsPage">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m5 0h8M3 17h9m5 0h4"/><circle cx="10.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>
+      </button>
     </div>
     
     <!-- 自定义工具栏模态框（提取为组件） -->
@@ -315,8 +321,8 @@
     
     <!-- 底部横向书签栏（组件） -->
     <BottomBookmarkBar
-      v-if="showBottomBookmarkBar"
-      :visible="showBottomBookmarkBar"
+      v-if="showDock"
+      @open-add="$refs.bookmarkManager.openAddBookmarkDialog()"
       :bookmarks="bookmarks"
     />
     
@@ -325,7 +331,11 @@
 <!--*****************************************************************************************************************-->
 <script>
 import $axios from '/src/utils/$axios.js'
-import { APP_CONFIG, searchEngines } from '/src/utils/appConfig.js'
+import { APP_CONFIG, searchEngines, DAILY_QUOTES, QUICK_LINKS_LAYOUTS } from '/src/utils/appConfig.js'
+import { MAX_BOOKMARKS } from '/src/utils/bookmarkStore.js'
+import SearchBar from '/components/SearchBar.vue'
+import QuickLinksGrid from '/components/QuickLinksGrid.vue'
+import TodoWidget from '/components/TodoWidget.vue'
 import { usePackView } from '/src/packs/usePackView.js'
 import { resolveCapabilities, createDefaultEffectRegistry } from '/src/framework/index'
 import ToolbarModal from '/components/ToolbarModal.vue'
@@ -339,9 +349,31 @@ import {
   storage, notifyNewTab
 } from '/src/utils/util.js'
 
+const homeKeys = ['BG_DIM_OPACITY', 'BG_BLUR_PX', 'CLOCK_24H', 'CLOCK_SHOW_SECONDS',
+  'SHOW_GREETING', 'USER_NAME', 'QUICK_LINKS_LAYOUT', 'SHOW_TODO_WIDGET', 'SHOW_DAILY_QUOTE', 'CUSTOM_QUOTE'];
+
+// 初始化、storage 事件和扩展消息使用同一份白名单，不接受企划字段。
+function homeSettings(payload) {
+  const settings = {};
+  for (const name of homeKeys) {
+    const key = APP_CONFIG.STORAGE_KEYS[name];
+    if (payload && payload[key] === undefined) continue;
+    const fallback = APP_CONFIG.DEFAULTS[name];
+    const raw = payload ? payload[key] : storage.getString(key);
+    if (typeof fallback === 'boolean') settings[key] = parseBooleanSetting(raw, fallback);
+    else if (typeof fallback === 'number') {
+      const value = raw == null || String(raw).trim() === '' ? fallback : Number(raw);
+      settings[key] = Number.isFinite(value) ? Math.min(name === 'BG_DIM_OPACITY' ? 1 : 40, Math.max(0, value)) : fallback;
+    } else if (name === 'QUICK_LINKS_LAYOUT') {
+      settings[key] = QUICK_LINKS_LAYOUTS.some(layout => layout.name === raw) ? raw : fallback;
+    } else settings[key] = String(raw ?? fallback).trim();
+  }
+  return settings;
+}
+
 export default {
   name: "NewTab",
-  components: { ToolbarModal, BookmarkManager, LiveModal, BottomBookmarkBar },
+  components: { SearchBar, QuickLinksGrid, TodoWidget, ToolbarModal, BookmarkManager, LiveModal, BottomBookmarkBar },
   setup() {
     const { selectedMember, ...view } = usePackView({ includeLogos: true });
     return { ...view, selectMember: selectedMember, effectRegistry: createDefaultEffectRegistry() };
@@ -352,9 +384,9 @@ export default {
     return {
       
       // 搜索相关
-      searchValue: null,
       searchIconIndex: engineIndex !== -1 ? engineIndex : 0,
-      searchFocused: false,
+      home: homeSettings(),
+      maxBookmarks: MAX_BOOKMARKS,
       
       // 时间相关
       currentTime: { time: '', date: '' },
@@ -377,6 +409,8 @@ export default {
       hasUnreadTweets: false, // 是否有未读推文
       
       // 界面显示控制
+      zenMode: false,
+      quoteOffset: 0,
       showTimeDisplay: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_TIME_DISPLAY), APP_CONFIG.DEFAULTS.SHOW_TIME_DISPLAY),
       showSearchBox: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_SEARCH_BOX), APP_CONFIG.DEFAULTS.SHOW_SEARCH_BOX),
       searchBoxSize: storage.get(APP_CONFIG.STORAGE_KEYS.SEARCH_BOX_SIZE) || APP_CONFIG.DEFAULTS.SEARCH_BOX_SIZE,
@@ -448,44 +482,47 @@ export default {
       el.scrollLeft += (e.deltaY > 0 ? amount : -amount);
     },
     
-    // 处理搜索框聚焦
-    handleSearchFocus() {
-      this.searchFocused = true;
+    selectSearchEngine(name) {
+      this.handleSearchEngineChange(name);
+      storage.set(APP_CONFIG.STORAGE_KEYS.DEFAULT_SEARCH_ENGINE, name);
     },
-    
-    // 处理搜索框失焦
-    handleSearchBlur() {
-      this.searchFocused = false;
+    confirmDelete(bookmark) {
+      if (window.confirm(`删除快捷方式「${bookmark.title}」？`)) {
+        this.$refs.bookmarkManager.deleteBookmark(bookmark.id);
+      }
     },
     
     // 更新时间显示
     updateTime() {
       const now = new Date();
-      this.currentTime.time = now.toLocaleTimeString('zh-CN', {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hour12: false
-      });
-      this.currentTime.date = now.toLocaleDateString('zh-CN', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-        weekday: 'long'
-      });
+      const hour = now.getHours();
+      const digits = n => String(n).padStart(2, '0');
+      const seconds = this.home.clockShowSeconds ? `:${digits(now.getSeconds())}` : '';
+      this.currentTime.time = `${digits(this.home.clock24h ? hour : (hour % 12 || 12))}:${digits(now.getMinutes())}${seconds}`;
+      this.currentTime.period = this.home.clock24h ? '' : hour < 12 ? 'AM' : 'PM';
+      this.currentTime.greeting = hour < 5 ? '夜深了' : hour < 11 ? '早上好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
+      const day = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000;
+      if (this.currentTime.day !== day) {
+        this.currentTime.day = day;
+        this.currentTime.date = now.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
+        this.currentTime.quote = DAILY_QUOTES[day % DAILY_QUOTES.length];
+      }
     },
     
     // 启动时间更新（幂等，防止重复创建定时器）
     startTimeUpdate() {
       this.stopTimeUpdate();
+      if (this.isUnmounted || !(this.showTimeDisplay || this.home.showGreeting || this.home.showDailyQuote)) return;
       this.updateTime();
-      this.timeInterval = setInterval(this.updateTime, APP_CONFIG.TIME_UPDATE_INTERVAL);
+      const interval = this.showTimeDisplay && this.home.clockShowSeconds ? APP_CONFIG.TIME_UPDATE_INTERVAL : 60000;
+      // 对齐下一秒/分钟，休眠唤醒后也重新对齐。
+      this.timeInterval = setTimeout(this.startTimeUpdate, interval - Date.now() % interval);
     },
     
     // 停止时间更新
     stopTimeUpdate() {
       if (this.timeInterval) {
-        clearInterval(this.timeInterval);
+        clearTimeout(this.timeInterval);
         this.timeInterval = null;
       }
     },
@@ -504,40 +541,40 @@ export default {
     },
     
     // 键盘事件处理（避免拦截输入法组合态、弹窗或其他表单交互）
-    async keyDown(e) {
-      if (e.isComposing || !this.showSearchBox || this.hasActiveOverlay()) {
+    keyDown(e) {
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'z' || e.key === 'Z')) {
+        e.preventDefault();
+        this.zenMode = !this.zenMode;
         return;
       }
-
-      const activeEl = document.activeElement;
-      const isSearchInputFocused = activeEl === this.$refs.searchInput;
-      const isOtherEditable = activeEl && activeEl !== this.$refs.searchInput && (
-        activeEl.tagName === 'INPUT' ||
-        activeEl.tagName === 'TEXTAREA' ||
-        activeEl.isContentEditable
-      );
-      if (isOtherEditable) return;
-
-      if (e.key === "Tab") {
-        if (isSearchInputFocused || activeEl === document.body || activeEl === null) {
-          e.preventDefault();
-          this.searchIconIndex = (this.searchIconIndex + 1) % this.searchEngines.length;
-        }
-      } else if (e.key === "Enter" && isSearchInputFocused) {
-        const value = (this.searchValue ?? '').trim();
-        if (!value) {
+      if (e.key === 'Escape') {
+        if (this.zenMode) {
+          this.zenMode = false;
           return;
         }
-        await this.searchContent(value);
+        if (this.toolbarDialogVisible) this.closeToolbar();
+        else if (this.projectDialogVisible) this.closeProjectDialog();
+        else if (this.bookmarkDialogVisible) this.closeBookmarkDialog();
+        else if (this.liveDialogVisible) this.closeLiveDialog();
+        else if (this.localGalleryDialogVisible) this.closeLocalGalleryDialog();
+        else if (this.versionDialogVisible) this.closeVersionModal();
+        else if (this.memberDrawerVisible) this.memberDrawerVisible = false;
+        return;
       }
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey ||
+          this.zenMode || !this.showSearchBox || this.hasActiveOverlay()) return;
+      const active = document.activeElement;
+      if (active?.isContentEditable || active?.matches('input, textarea, select, [role="textbox"]')) return;
+      e.preventDefault();
+      this.$refs.searchBar?.focusInput();
     },
-    
-    // 执行搜索
-    async searchContent(value) {
-      const urlTemplate = this.searchEngines[this.searchIconIndex].urlTemplate;
-      const encodedValue = encodeURIComponent(value);
-      const searchUrl = urlTemplate.replace('%keyword%', encodedValue);
-      window.open(searchUrl, '_blank', 'noopener,noreferrer');
+
+    cycleDailyQuote() {
+      if (this.home.customQuote || !DAILY_QUOTES.length) return;
+      this.quoteOffset = (this.quoteOffset + 1) % DAILY_QUOTES.length;
+      const day = Math.floor(Date.now() / 86400000);
+      this.currentTime.quote = DAILY_QUOTES[(day + this.quoteOffset) % DAILY_QUOTES.length];
     },
     
     // 打开成员推特链接
@@ -658,7 +695,9 @@ export default {
     // 设置统一跨页面状态变更监听器
     setupSettingsChangeListener() {
       const localStorageListener = (e) => {
-        if (e.key === APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT) {
+        if (homeKeys.some(name => APP_CONFIG.STORAGE_KEYS[name] === e.key)) {
+          this.handleSettingsChange({ [e.key]: storage.getString(e.key) });
+        } else if (e.key === APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT) {
           this.handleProjectSync(storage.getString(e.key), storage.getString(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER));
         } else if (e.key === APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER) {
           this.handleThemeChange(storage.getString(e.key) || this.getDefaultMember(), false);
@@ -752,24 +791,6 @@ export default {
     // 处理自定义背景图变更
     handleCustomBgChange(customBgUrl) {
       this.customBgUrl = customBgUrl && String(customBgUrl).trim() !== '' ? customBgUrl : null;
-      this.updateCustomBackground();
-    },
-    
-    // 更新自定义背景图（独立于默认背景图）
-    updateCustomBackground() {
-      const mainElement = document.querySelector('.mainStyle');
-      if (mainElement) {
-        const priorityUrl = this.localGalleryBgUrl || this.customBgUrl;
-        if (priorityUrl) {
-          // 添加自定义背景图作为覆盖层
-          mainElement.style.setProperty('--custom-bg', `url('${priorityUrl}')`);
-          mainElement.classList.add('has-custom-bg');
-        } else {
-          // 移除自定义背景图
-          mainElement.style.removeProperty('--custom-bg');
-          mainElement.classList.remove('has-custom-bg');
-        }
-      }
     },
     
     // 处理主题变更（完全交由 Vue computed 渲染，不再手写错误路径 DOM 样式）
@@ -794,11 +815,7 @@ export default {
     // 处理时间显示变更
     handleTimeDisplayChange(showTimeDisplay) {
       this.showTimeDisplay = parseBooleanSetting(showTimeDisplay, APP_CONFIG.DEFAULTS.SHOW_TIME_DISPLAY);
-      if (this.showTimeDisplay) {
-        this.startTimeUpdate();
-      } else {
-        this.stopTimeUpdate();
-      }
+      this.startTimeUpdate();
     },
     
     // 处理搜索框变更
@@ -824,6 +841,11 @@ export default {
     // 处理设置变更（普通设置入口严禁切换 currentProject，避免旧 Options 页回滚企划 B-02）
     handleSettingsChange(data) {
       if (!data) return;
+      const patch = homeSettings(data);
+      Object.assign(this.home, patch);
+      if (['clock24h', 'clockShowSeconds', 'showGreeting', 'showDailyQuote'].some(key => key in patch)) {
+        this.startTimeUpdate();
+      }
 
       if (data.defaultSearchEngine) {
         this.handleSearchEngineChange(data.defaultSearchEngine);
@@ -1162,7 +1184,6 @@ export default {
         if (previousObjectUrl && previousObjectUrl !== createdObjectUrl) {
           URL.revokeObjectURL(previousObjectUrl);
         }
-        this.updateCustomBackground();
       } catch (e) {
         if (createdObjectUrl) {
           URL.revokeObjectURL(createdObjectUrl);
@@ -1175,7 +1196,6 @@ export default {
       try {
         this.galleryBgRequestSeq++;
         this.clearInvalidBackgroundSettings();
-        this.updateCustomBackground();
       } catch (e) {
         console.error('取消本地图库背景失败', e);
       }
@@ -1278,7 +1298,7 @@ export default {
     
     // 键盘事件处理（模态弹窗 Escape 关闭）
     handleToolbarKeydown(e) {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) {
         if (this.$refs.bookmarkManager?.hasOpenAddDialog?.()) {
           this.$refs.bookmarkManager.closeAddBookmarkDialog();
         } else if (this.bookmarkDialogVisible) {
@@ -1362,16 +1382,10 @@ export default {
     
     // 监听设置与主题变更
     this.setupSettingsChangeListener();
-    // 初始化自定义背景图
-    this.updateCustomBackground();
     // 根据设置启动时间更新
-    if (this.showTimeDisplay) {
-      this.startTimeUpdate();
-    }
+    this.startTimeUpdate();
     // 按需恢复本地图库背景（不主动全量扫描目录）
-    this.restoreLocalGalleryBackground().finally(() => {
-      if (!this.isUnmounted) this.updateCustomBackground();
-    });
+    this.restoreLocalGalleryBackground();
   },
   
   beforeUnmount() {
@@ -1410,7 +1424,10 @@ export default {
       return resolveCapabilities(this.currentPack);
     },
     toolbarItems() {
-      return this.baseToolbarItems.filter(item => item.action !== 'live' || this.capabilities.events.enabled);
+      return this.baseToolbarItems.filter(item => item.action !== 'pending' && (item.action !== 'live' || this.capabilities.events.enabled));
+    },
+    showDock() {
+      return this.home.quickLinksLayout === 'dock' && this.showBottomBookmarkBar;
     },
     // 暴露 APP_CONFIG 到模板
     APP_CONFIG() {
@@ -1427,10 +1444,16 @@ export default {
       return this.members.findIndex(m => m.name === this.selectMember);
     },
     
+    backgroundOverride() {
+      return this.localGalleryBgUrl || this.customBgUrl;
+    },
     // 主容器样式
     mainStyle() {
       return {
         ...this.backdropStyle,
+        '--custom-bg': this.backgroundOverride ? `url(${JSON.stringify(String(this.backgroundOverride))})` : null,
+        '--bg-dim': this.home.bgDimOpacity,
+        '--bg-blur': `${this.home.bgBlurPx}px`,
         height: '100vh',
         width: '100vw',
         margin: 0,
@@ -2020,35 +2043,82 @@ export default {
 }
 
 
-/* 时间显示容器 - 输入框上方 */
-.time-container {
+.mainStyle {
+  isolation: isolate;
   display: flex;
-  justify-content: center;
-  margin-bottom: 20px;
+  flex-direction: column;
+  font-family: 'Avenir Next', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+  --edge: clamp(14px, 2vw, 28px);
+  --footer-space: 86px;
 }
-
-.time-display {
+.background-dim {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: rgb(0 0 0 / var(--bg-dim));
+  backdrop-filter: blur(var(--bg-blur));
+}
+.mainStyle :deep(.el-menu--horizontal) { flex: none; }
+.dashboard {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  color: white;
   text-align: center;
-  color: #fff;
-  text-shadow: 
-    0 2px 4px rgba(0, 0, 0, 0.6),
-    0 0 8px rgba(0, 0, 0, 0.3);
+  padding: clamp(20px, 5vh, 64px) 0 var(--footer-space);
+  text-shadow: 0 2px 14px #06161e80, 0 1px 3px #0006;
 }
-
-.time-main {
-  font-size: 28px;
-  font-weight: 300;
-  font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
-  letter-spacing: 1px;
-  margin-bottom: 4px;
-  opacity: 0.95;
+.home-stack {
+  margin: auto 0;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(18px, 3.8vh, 38px);
+  align-items: center;
+  padding-bottom: clamp(24px, 5vh, 60px);
 }
-
-.time-date {
-  font-size: 12px;
-  font-weight: 400;
-  opacity: 0.8;
-  letter-spacing: 0.5px;
+.clock-block { max-width: 90vw; overflow-wrap: anywhere; }
+.calendar { font-size: 14px; letter-spacing: .18em; font-weight: 500; }
+.clock {
+  display: block;
+  font: 300 clamp(60px, min(19vw, 15vh), 136px)/1.15 'Segoe UI Variable Display', 'Avenir Next', 'Segoe UI', sans-serif;
+  letter-spacing: -.055em;
+  font-variant-numeric: tabular-nums;
+  margin: .035em 0 .1em;
+  white-space: nowrap;
+}
+.clock.detailed { font-size: clamp(42px, min(16vw, 13vh), 114px); }
+.clock small { font-size: .22em; letter-spacing: .03em; margin-left: .5em; }
+.greeting { font-size: clamp(20px, 3vh, 30px); letter-spacing: .04em; font-weight: 500; }
+.daily-quote { margin: 0 auto; max-width: min(86vw, 56ch); font-size: 14px; line-height: 1.7; letter-spacing: .07em; overflow-wrap: anywhere; text-wrap: balance; }
+.dashboard :deep(.search-bar-wrapper) { z-index: 110; }
+.dashboard :deep(.search-bar) { background: rgb(23 36 45 / 42%); }
+.dashboard :deep(.search-bar.is-focused) { background: rgb(14 27 36 / 68%); }
+.dashboard :deep(.search-input::placeholder) { color: #fffd; }
+.dashboard :deep(.guide-card) { padding: 16px 24px; background: #10212b45; }
+.dashboard :deep(.guide-hint) { color: #fffd; }
+.corner-tools {
+  position: fixed; left: var(--edge); bottom: var(--edge); display: flex; gap: 8px; z-index: 80;
+}
+.corner-tools button {
+  display: grid; place-items: center; width: 44px; height: 44px; cursor: pointer;
+  background: #ffffff21; color: white; border: 1px solid #ffffff47; border-radius: 50%; backdrop-filter: blur(16px);
+}
+.corner-tools button:hover { background: #ffffff40; }
+.corner-tools svg { width: 21px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.mainStyle :deep(.todo-widget) { bottom: var(--edge); right: var(--edge); z-index: 120; }
+.mainStyle :deep(.todo-panel) { max-height: calc(100vh - 96px); overflow: auto; }
+.mainStyle :deep(.bottom-bookmark-bar) { max-width: 90vw; bottom: 14px; }
+.mainStyle :deep(:focus-visible:not(input)) { outline: 2px solid white; outline-offset: 2px; }
+@media (max-width: 760px) {
+  .has-dock { --footer-space: 146px; }
+  .mainStyle :deep(.bottom-bookmark-bar) { bottom: 68px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mainStyle :deep(*) { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
 
 /* 搜索容器样式 */
@@ -2319,11 +2389,11 @@ html, body, #app {  /*清除自带外边框*/
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
-  z-index: -1;
+  z-index: -2;
   pointer-events: none;
 }
 
-/* 确保默认背景图在自定义背景图之上 */
+/* 自定义背景与遮罩在主容器内独立分层 */
 .mainStyle {
   position: relative;
 }
@@ -2415,5 +2485,44 @@ html, body, #app {  /*清除自带外边框*/
 .version-card { max-width: 920px; margin: 0 auto; background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.2); border-radius: 14px; padding: 20px 24px; box-shadow: 0 10px 30px rgba(0,0,0,0.25), inset 0 1px 0 rgba(255,255,255,0.25); position: relative; z-index: 2; }
 .version-pre { white-space: pre-wrap; line-height: 1.8; font-size: 14px; letter-spacing: 0.2px; color: #f5f7ff; text-shadow: 0 1px 2px rgba(0,0,0,0.35); margin: 0; user-select: text; cursor: text; }
 .version-pre::selection { background: rgba(255,255,255,0.2); }
+
+/* 专注模式 (Zen Mode) */
+.daily-quote.clickable { cursor: pointer; transition: opacity 0.2s ease; }
+.daily-quote.clickable:hover { opacity: 0.98; }
+.zen-mode .el-menu,
+.zen-mode .dashboard,
+.zen-mode .corner-tools,
+.zen-mode .bottom-bookmark-bar {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transform: translateY(6px);
+  transition: opacity 0.3s ease, transform 0.3s ease;
+}
+.zen-mode .background-dim {
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+.zen-exit-pill {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 40;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(15, 23, 42, 0.36);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 13px;
+  cursor: pointer;
+  opacity: 0.22;
+  transition: opacity 0.25s ease, transform 0.2s ease, background 0.2s ease;
+}
+.zen-exit-pill:hover {
+  opacity: 1;
+  background: rgba(15, 23, 42, 0.62);
+  transform: translateY(-1px);
+}
 
 </style>

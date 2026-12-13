@@ -45,10 +45,10 @@
   <AddBookmarkForm
     :visible="addBookmarkDialogVisible"
     :background-style="backgroundStyle"
-    :value="newBookmark"
+    :editing-bookmark="editingBookmark"
     @close="closeAddBookmarkDialog"
-    @save="saveNewBookmark"
-    @url-input="handleUrlInputProxy"
+    @bookmark-added="loadBookmarksFromStorage"
+    @bookmark-updated="loadBookmarksFromStorage"
   />
 </template>
 
@@ -58,10 +58,8 @@ import {
   BOOKMARKS_KEY,
   MAX_BOOKMARKS,
   loadBookmarks,
-  addBookmarkToStore,
   removeBookmarkFromStore,
-  getWebsiteIcon,
-  isValidDomain
+  reorderBookmarksInStore
 } from '/src/utils/bookmarkStore.js'
 import AddBookmarkForm from '/components/AddBookmarkForm.vue'
 
@@ -77,8 +75,7 @@ export default {
     return {
       bookmarks: [],
       addBookmarkDialogVisible: false,
-      newBookmark: { url: '', title: '', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL + 'collect.png' },
-      urlInputTimer: null,
+      editingBookmark: null,
       bookmarkStorageListener: null
     };
   },
@@ -89,11 +86,21 @@ export default {
     handleIconError(e) { e.target.src = this.utils('collect.png'); },
     openBookmarkUrl(url) { if (url) window.open(url, '_blank', 'noopener,noreferrer'); },
     async deleteBookmark(bookmarkId) {
-      const result = await removeBookmarkFromStore(bookmarkId);
-      if (result.removed) {
-        this.bookmarks = result.bookmarks;
-        this.$emit('bookmarks-updated', [...this.bookmarks]);
+      await this.changeBookmarks(removeBookmarkFromStore(bookmarkId));
+    },
+    async moveBookmark({ fromIndex, toIndex, bookmark }) {
+      await this.changeBookmarks(reorderBookmarksInStore(fromIndex, toIndex, bookmark.id));
+    },
+    async changeBookmarks(operation) {
+      try {
+        const result = await operation;
+        if (this.bookmarkStorageListener && result.reason === 'corrupted_storage') {
+          window.alert('书签数据异常，未覆盖原数据');
+        }
+      } catch {
+        if (this.bookmarkStorageListener) window.alert('书签保存失败，请重试');
       }
+      if (this.bookmarkStorageListener) this.loadBookmarksFromStorage();
     },
     handleBookmarkClick(item) {
       if (item.id === 'add-bookmark') {
@@ -102,60 +109,18 @@ export default {
         this.openBookmarkUrl(item.url);
       }
     },
-    openAddBookmarkDialog() {
-      this.resetNewBookmarkForm();
+    openAddBookmarkDialog(bookmark = null) {
+      this.editingBookmark = bookmark;
       this.addBookmarkDialogVisible = true;
     },
     closeAddBookmarkDialog() {
-      if (this.urlInputTimer) {
-        clearTimeout(this.urlInputTimer);
-        this.urlInputTimer = null;
-      }
       this.addBookmarkDialogVisible = false;
-    },
-    resetNewBookmarkForm() {
-      this.newBookmark = { url: '', title: '', icon: this.utils('collect.png') };
-    },
-    handleUrlInputProxy(url) {
-      this.newBookmark.url = url || '';
-      this.handleUrlInput();
-    },
-    handleUrlInput() {
-      if (this.urlInputTimer) clearTimeout(this.urlInputTimer);
-      this.urlInputTimer = setTimeout(async () => {
-        if (this.newBookmark.url.trim()) {
-          try {
-            this.newBookmark.icon = await this.getWebsiteIcon(this.newBookmark.url);
-          } catch (e) {
-            this.newBookmark.icon = this.utils('collect.png');
-          }
-        }
-      }, 500);
-    },
-    async saveNewBookmark(model) {
-      const urlRaw = (model?.url || this.newBookmark.url || '').trim();
-      if (!urlRaw) return;
-      const title = (model?.title || this.newBookmark.title || '').trim() || '新书签';
-      const result = await addBookmarkToStore({ url: urlRaw, title });
-      if (result.added) {
-        this.bookmarks = result.bookmarks;
-        this.$emit('bookmarks-updated', [...this.bookmarks]);
-        this.closeAddBookmarkDialog();
-      } else if (result.bookmarks && result.bookmarks.length > 0) {
-        this.bookmarks = result.bookmarks;
-        this.$emit('bookmarks-updated', [...this.bookmarks]);
-      }
+      this.editingBookmark = null;
     },
     loadBookmarksFromStorage() {
       this.bookmarks = loadBookmarks();
       // 初始加载或跨页同步后，通知父组件更新底部栏
       this.$emit('bookmarks-updated', [...this.bookmarks]);
-    },
-    async getWebsiteIcon(url) {
-      return getWebsiteIcon(url);
-    },
-    isValidDomain(domain) {
-      return isValidDomain(domain);
     },
     hasOpenAddDialog() {
       return this.addBookmarkDialogVisible;
@@ -195,10 +160,6 @@ export default {
     window.addEventListener('storage', this.bookmarkStorageListener);
   },
   beforeUnmount() {
-    if (this.urlInputTimer) {
-      clearTimeout(this.urlInputTimer);
-      this.urlInputTimer = null;
-    }
     if (this.bookmarkStorageListener) {
       window.removeEventListener('storage', this.bookmarkStorageListener);
       this.bookmarkStorageListener = null;

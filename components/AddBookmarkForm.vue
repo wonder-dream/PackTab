@@ -1,119 +1,148 @@
 <template>
-  <div v-if="visible" class="add-bookmark-modal" @click="emitClose">
-    <div class="add-bookmark-modal-content" :style="backgroundStyle" @click.stop>
-      <div class="add-bookmark-header">
-        <button class="add-bookmark-back-btn" @click="emitClose" title="返回书签管理">
-          <img :src="utils('back.png')" alt="返回" class="back-icon" draggable="false" />
-        </button>
-        <h2 class="add-bookmark-title-header">新增书签</h2>
+  <dialog ref="dialog" class="bookmark-editor" aria-labelledby="editor-title"
+          @cancel.prevent="emitClose" @click.self="emitClose" @keydown.stop>
+    <form :style="backgroundStyle" @submit.prevent="save">
+      <div class="sheet">
+        <header>
+          <img :src="model.icon" alt="图标预览" width="32" height="32" @error="onIconError" />
+          <h2 id="editor-title">{{ editingBookmark ? '编辑快捷方式' : '新增快捷方式' }}</h2>
+          <button type="button" aria-label="关闭" @click="emitClose">×</button>
+        </header>
+        <label>网址
+          <input autofocus required inputmode="url" autocomplete="off" v-model="model.url"
+                 placeholder="example.com" :disabled="saving" @input="onUrlInput" />
+        </label>
+        <label>名称
+          <input v-model="model.title" maxlength="20" placeholder="给网站起个名字" :disabled="saving" />
+        </label>
+        <span v-if="error" role="alert">{{ error }}</span>
+        <footer>
+          <button type="button" @click="emitClose">取消</button>
+          <button type="submit" :disabled="saving || !model.url.trim()">{{ saving ? '保存中…' : '保存' }}</button>
+        </footer>
       </div>
-      <div class="add-bookmark-body">
-        <div class="add-bookmark-form">
-          <div class="form-group">
-            <label class="form-label">网址地址</label>
-            <input v-model="model.url" type="url" class="form-input" placeholder="请输入网址，如：https://www.bilibili.com" @input="onUrlInput" @keydown.enter.stop.prevent="onEnterKey" @keydown.tab.stop.prevent="focusNext" ref="urlInput" />
-          </div>
-          <div class="form-group">
-            <label class="form-label">备注</label>
-            <input v-model="model.title" type="text" class="form-input" placeholder="请输入备注，如：哔哩哔哩" maxlength="20" @keydown.enter.stop.prevent="onEnterKey" @keydown.tab.stop.prevent="focusNext" ref="titleInput" />
-          </div>
-          <div class="form-group">
-            <label class="form-label">图标预览</label>
-            <div class="icon-preview">
-              <img :src="model.icon" alt="图标预览" class="preview-icon" draggable="false" @error="onIconError" />
-            </div>
-          </div>
-          <div class="form-actions">
-            <button class="cancel-btn" @click="emitClose">取消</button>
-            <button class="save-btn" @click="emitSave">保存</button>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
+    </form>
+  </dialog>
 </template>
 
 <script>
-import { APP_CONFIG } from '/src/utils/appConfig.js'
+import {
+  addBookmarkToStore, updateBookmarkInStore, getDefaultBookmarkIcon,
+  getWebsiteIcon, normalizeBookmarkUrl, MAX_BOOKMARKS
+} from '/src/utils/bookmarkStore.js'
 
 export default {
   name: 'AddBookmarkForm',
   props: {
     visible: { type: Boolean, default: false },
     backgroundStyle: { type: Object, default: () => ({}) },
-    value: { type: Object, default: () => ({ url: '', title: '', icon: '' }) }
+    editingBookmark: { type: Object, default: null },
+    value: { type: Object, default: () => ({}) }
   },
-  emits: ['close', 'save', 'url-input'],
+  emits: ['close', 'bookmark-added', 'bookmark-updated', 'url-input'],
   data() {
-    return { model: { ...this.value } };
+    return {
+      model: { url: '', title: '', icon: getDefaultBookmarkIcon() },
+      saving: false, error: '', previewTimer: null, session: 0
+    };
+  },
+  mounted() { this.reset(); },
+  beforeUnmount() {
+    this.session++;
+    clearTimeout(this.previewTimer);
+    this.$refs.dialog?.close();
   },
   watch: {
-    // 仅在弹窗打开时从初始值重置表单，避免异步图标更新覆盖用户正在输入的备注
-    visible(isVisible) {
-      if (isVisible) {
-        this.model = {
-          url: this.value?.url || '',
-          title: this.value?.title || '',
-          icon: this.value?.icon || this.utils('collect.png')
-        };
-      }
-    },
-    'value.icon'(nextIcon) {
-      if (nextIcon) {
-        this.model.icon = nextIcon;
+    visible: 'reset',
+    editingBookmark: 'reset',
+    'value.icon'(icon) {
+      if (this.visible && !this.editingBookmark && icon && this.value.url === this.model.url) {
+        this.model.icon = icon;
       }
     }
   },
   methods: {
-    emitClose() { this.$emit('close'); },
-    onEnterKey(event) {
-      if (event?.isComposing) return;
-      this.emitSave();
+    reset() {
+      this.session++;
+      clearTimeout(this.previewTimer);
+      this.saving = false;
+      this.error = '';
+      const source = this.visible ? (this.editingBookmark || this.value) : null;
+      this.model = {
+        url: String(source?.url || ''), title: String(source?.title || ''),
+        icon: source?.icon || getWebsiteIcon(source?.url)
+      };
+      if (this.visible) this.$refs.dialog.showModal();
+      else this.$refs.dialog.close();
     },
-    emitSave() { this.$emit('save', { ...this.model }); },
-    onUrlInput() { this.$emit('url-input', this.model.url); },
-    onIconError(e) { e.target.src = this.utils('collect.png'); },
-    utils(name) { return APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL + name; },
-    focusNext(event) {
-      // 阻止默认的 Tab 行为
-      event.preventDefault();
-      event.stopPropagation();
-      
-      // 根据当前聚焦的输入框，切换到下一个
-      if (event.target === this.$refs.urlInput) {
-        this.$refs.titleInput.focus();
-      } else if (event.target === this.$refs.titleInput) {
-        this.$refs.urlInput.focus();
+    emitClose() { this.$emit('close'); },
+    onUrlInput(event) {
+      const url = event.target.value;
+      this.$emit('url-input', url);
+      clearTimeout(this.previewTimer);
+      this.previewTimer = setTimeout(() => {
+        const original = this.editingBookmark || this.value;
+        this.model.icon = original?.icon && normalizeBookmarkUrl(url) === original.url
+          ? original.icon : getWebsiteIcon(url);
+      }, 400);
+    },
+    onIconError(event) {
+      const fallback = getDefaultBookmarkIcon();
+      if (event.target.getAttribute('src') !== fallback) event.target.src = fallback;
+    },
+    async save() {
+      if (!this.visible || this.saving) return;
+      const url = normalizeBookmarkUrl(this.model.url);
+      try { new URL(url); } catch {
+        this.error = '请输入有效的网址';
+        return;
+      }
+      const session = this.session;
+      const editingBookmark = this.editingBookmark;
+      const original = editingBookmark || this.value;
+      const title = this.model.title.trim();
+      // 旧记录未存图标类型。同址编辑保留原图，换址后按最终网址计算，不能用延迟预览。
+      const isCustomIcon = Boolean(original?.icon && (original.isCustomIcon ||
+        (editingBookmark && url === original.url && original.icon !== getWebsiteIcon(url) && original.icon !== getDefaultBookmarkIcon())));
+      const icon = isCustomIcon ? original.icon : getWebsiteIcon(url);
+      this.saving = true;
+      this.error = '';
+      try {
+        const result = editingBookmark
+          ? await updateBookmarkInStore(editingBookmark.id, { url, title, icon, isCustomIcon })
+          : await addBookmarkToStore({ url, title, icon, isCustomIcon });
+        if (result.updated || result.added) {
+          // 即使弹窗已重开，也通知管理器重新读取；不能关闭新会话。
+          this.$emit(editingBookmark ? 'bookmark-updated' : 'bookmark-added', result.bookmark);
+          if (session === this.session) this.emitClose();
+        } else if (session === this.session) {
+          this.error = ({ limit_reached: `最多添加 ${MAX_BOOKMARKS} 个快捷方式`, not_found: '该快捷方式已被删除',
+            corrupted_storage: '书签数据异常，未覆盖原数据' })[result.reason] || '请检查网址';
+        }
+      } catch {
+        if (session === this.session) this.error = '保存失败，请重试';
+      } finally {
+        if (session === this.session) this.saving = false;
       }
     }
   }
-}
+};
 </script>
 
 <style scoped>
-.add-bookmark-modal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.5); backdrop-filter: blur(12px) saturate(1.5); -webkit-backdrop-filter: blur(12px) saturate(1.5); display: flex; align-items: center; justify-content: center; z-index: 9999; }
-.add-bookmark-modal-content { width: 400px; height: 500px; border-radius: 16px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4); overflow: hidden; display: flex; flex-direction: column; position: relative; }
-.add-bookmark-modal-content::before { content: ''; position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0, 0, 0, 0.3); z-index: 1; border-radius: 16px; }
-.add-bookmark-header { background: rgba(255, 255, 255, 0.15); backdrop-filter: blur(20px) saturate(1.8); -webkit-backdrop-filter: blur(20px) saturate(1.8); border-bottom: 1px solid rgba(255, 255, 255, 0.2); box-shadow: 0 8px 32px rgba(0, 0, 0, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.3); border: 1px solid rgba(255, 255, 255, 0.2); padding: 20px 24px; display: flex; align-items: center; border-radius: 16px 16px 0 0; position: relative; z-index: 2; }
-.add-bookmark-back-btn { background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.2); color: #fff; cursor: pointer; transition: all 0.3s ease; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; border-radius: 50%; margin-right: 12px; z-index: 10; position: relative; }
-.add-bookmark-back-btn:hover { background: rgba(255, 255, 255, 0.2); transform: scale(1.1); }
-.add-bookmark-back-btn .back-icon { width: 20px; height: 20px; filter: brightness(0) invert(1); }
-.add-bookmark-title-header { color: #fff; font-weight: 600; font-size: 18px; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5); margin: 0; flex: 1; text-align: center; }
-.add-bookmark-body { flex: 1; padding: 30px; background: rgba(255, 255, 255, 0.08); backdrop-filter: blur(15px) saturate(1.5); -webkit-backdrop-filter: blur(15px) saturate(1.5); display: flex; align-items: center; justify-content: center; position: relative; z-index: 2; }
-.add-bookmark-form { width: 100%; display: flex; flex-direction: column; gap: 20px; }
-.form-group { display: flex; flex-direction: column; gap: 8px; }
-.form-label { color: #fff; font-size: 14px; font-weight: 500; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5); }
-.form-input { padding: 12px 16px; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 8px; background: rgba(255, 255, 255, 0.1); color: #fff; font-size: 14px; backdrop-filter: blur(10px); transition: all 0.3s ease; }
-.form-input:focus { outline: none; border-color: rgba(255, 255, 255, 0.4); background: rgba(255, 255, 255, 0.15); box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.1); }
-.form-input::placeholder { color: rgba(255, 255, 255, 0.6); }
-.icon-preview { display: flex; justify-content: center; align-items: center; padding: 20px; background: rgba(255, 255, 255, 0.1); border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.2); }
-.preview-icon { width: 32px; height: 32px; border-radius: 4px; }
-.form-actions { display: flex; gap: 12px; margin-top: 20px; }
-.cancel-btn, .save-btn { flex: 1; padding: 12px 20px; border: none; border-radius: 8px; font-size: 14px; font-weight: 500; cursor: pointer; transition: all 0.3s ease; backdrop-filter: blur(10px); }
-.cancel-btn { background: rgba(255, 255, 255, 0.1); color: #fff; border: 1px solid rgba(255, 255, 255, 0.2); }
-.cancel-btn:hover { background: rgba(255, 255, 255, 0.2); transform: translateY(-1px); }
-.save-btn { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: #fff; border: 1px solid rgba(255, 255, 255, 0.3); }
-.save-btn:hover { background: linear-gradient(135deg, #5a6fd8 0%, #6b4c93 100%); transform: translateY(-1px); box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3); }
+.bookmark-editor { width: min(400px, 92vw); padding: 0; border: 1px solid #ffffff35; border-radius: 24px; background: #203039; color: white; box-shadow: 0 24px 80px #0005; }
+.bookmark-editor::backdrop { background: #07151d75; backdrop-filter: blur(9px); }
+.sheet { display: grid; gap: 20px; padding: 26px; background: #101e29c9; backdrop-filter: blur(18px); }
+header, footer { display: flex; gap: 12px; align-items: center; justify-content: flex-end; }
+h2 { margin: 0 auto 0 0; font-size: 18px; }
+label { display: grid; gap: 8px; font-size: 13px; }
+input, button { border-radius: 12px; color: inherit; font: inherit; padding: 11px 16px; background: #ffffff14; border: 1px solid #ffffff38; }
+input { min-width: 0; font-size: 15px; }
+input::placeholder { color: #ffffffab; }
+button { cursor: pointer; }
+header button { padding: 4px 10px; font-size: 20px; }
+button[type=submit] { background: #c2f3df; color: #153e37; font-weight: 600; }
+button:hover { border-color: white; }
+button:disabled { opacity: .55; cursor: default; }
+[role=alert] { color: #ffc3b7; }
 </style>
-
-
