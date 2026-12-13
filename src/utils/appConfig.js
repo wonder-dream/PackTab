@@ -5,6 +5,7 @@ export const APP_CONFIG = {
   CONTACT_EMAIL: 'yukijudai.sky@qq.com',
   // API配置
   API_BASE_URL: 'http://103.109.23.45:8115',
+  API_TIMEOUT: 15000,
   TWITTER_API_ENDPOINT: '/TwitterController/getTwitterContent',
   ASOBI_TICKET_BOOTS: '/AsobiTicketController/getLiveInfoList',
   VERSION_UPDATE_ENDPOINT: '/VersionUpdateController/getVersionUpdateInfo',
@@ -21,8 +22,21 @@ export const APP_CONFIG = {
     SHOW_BOTTOM_BOOKMARK_BAR: 'showBottomBookmarkBar',
     SHOW_TOOLBAR_BUTTON: 'showToolbarButton',
     SHOW_SAKURA: 'showSakura',
-    CURRENT_PROJECT: 'currentProject'
+    CURRENT_PROJECT: 'currentProject',
+    USER_BOOKMARKS: 'userBookmarks'
   },
+  // 允许“重置设置”清除的白名单键（保护书签、已读推文、本地图库与当前企划）
+  RESETTABLE_SETTING_KEYS: [
+    'defaultMember',
+    'defaultSearchEngine',
+    'customBgUrl',
+    'showTimeDisplay',
+    'showSearchBox',
+    'searchBoxSize',
+    'showBottomBookmarkBar',
+    'showToolbarButton',
+    'showSakura'
+  ],
   // 文件上传限制
   UPLOAD: {
     MAX_FILE_SIZE: 4 * 1024 * 1024, // 4MB

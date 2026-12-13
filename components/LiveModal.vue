@@ -9,7 +9,15 @@
         <button class="live-close-btn" @click="emitClose">×</button>
       </div>
       <div class="live-body">
-        <div v-if="items.length === 0" class="live-empty-state">
+        <div v-if="loading" class="live-empty-state">
+          <div class="live-empty-icon">🎤</div>
+          <div class="live-empty-text">正在加载Live信息...</div>
+        </div>
+        <div v-else-if="loadError" class="live-empty-state">
+          <div class="live-empty-icon">⚠️</div>
+          <div class="live-empty-text">获取Live信息失败，请稍后重试</div>
+        </div>
+        <div v-else-if="items.length === 0" class="live-empty-state">
           <div class="live-empty-icon">🎤</div>
           <div class="live-empty-text">暂无Live信息</div>
         </div>
@@ -33,6 +41,7 @@
 
 <script>
 import { APP_CONFIG } from '/src/utils/appConfig.js'
+import $axios from '/src/utils/$axios.js'
 
 export default {
   name: 'LiveModal',
@@ -42,20 +51,55 @@ export default {
   },
   emits: ['close', 'back'],
   data() {
-    return { items: [] };
+    return {
+      items: [],
+      loading: false,
+      loadError: false,
+      liveRequestSeq: 0,
+      liveAbortController: null
+    };
   },
   methods: {
     emitClose() { this.$emit('close'); },
     emitBack() { this.$emit('back'); },
     onLiveImageError(e) { e.target.src = this.utils('Live.png'); },
     utils(name) { return APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL + name; },
+    abortPendingRequest() {
+      if (this.liveAbortController) {
+        this.liveAbortController.abort();
+        this.liveAbortController = null;
+      }
+    },
     async fetchLive() {
+      this.abortPendingRequest();
+      const seq = ++this.liveRequestSeq;
+      const controller = new AbortController();
+      this.liveAbortController = controller;
+      this.loading = true;
+      this.loadError = false;
+
       try {
-        const res = await fetch(APP_CONFIG.API_BASE_URL + (APP_CONFIG.ASOBI_TICKET_BOOTS || '/AsobiTicketBootsController/getLiveInfoList'), { method: 'POST' });
-        const data = await res.json();
-        if (data?.success && data?.data) this.items = data.data; else this.items = [];
-      } catch (_) {
+        const res = await $axios.post(APP_CONFIG.ASOBI_TICKET_BOOTS, null, {
+          signal: controller.signal
+        });
+        if (seq !== this.liveRequestSeq) return;
+        const data = res?.data;
+        if (data?.success && Array.isArray(data.data)) {
+          this.items = data.data;
+        } else {
+          this.items = [];
+        }
+      } catch (error) {
+        if (seq !== this.liveRequestSeq || error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') {
+          return;
+        }
         this.items = [];
+        this.loadError = true;
+      } finally {
+        if (seq === this.liveRequestSeq) {
+          this.loading = false;
+          this.liveAbortController = null;
+        }
       }
     },
     getLiveTagClass(tag) {
@@ -65,11 +109,18 @@ export default {
   },
   watch: {
     visible(val) {
-      if (val) this.fetchLive();
+      if (val) {
+        this.fetchLive();
+      } else {
+        this.abortPendingRequest();
+      }
     }
   },
   mounted() {
     if (this.visible) this.fetchLive();
+  },
+  beforeUnmount() {
+    this.abortPendingRequest();
   }
 }
 </script>

@@ -201,7 +201,15 @@
 import { APP_CONFIG, searchEngines, searchBoxSizes } from '/src/utils/appConfig.js'
 import { members as gakumasuMembers, DEFAULT_MEMBERS as gakumasuDefaultMembers, APP_NAME as gakumasuAppName, IMAGE_URL as gakumasuImageUrl, HEAD_IMAGE_PREFIX as gakumasuHeadImagePrefix, LOGO as gakumasuLogo } from '/src/utils/gakumasuConfig.js'
 import { members as shinymasuMembers, DEFAULT_MEMBERS as shinymasuDefaultMembers, APP_NAME as shinymasuAppName, IMAGE_URL as shinymasuImageUrl, HEAD_IMAGE_PREFIX as shinymasuHeadImagePrefix, LOGO as shinymasuLogo } from '/src/utils/shinymasuConfig.js'
-import { storage, notifyNewTab } from '/src/utils/util.js'
+import {
+  storage,
+  notifyNewTab,
+  parseBooleanSetting,
+  hexToRgb,
+  toRgba,
+  normalizeProject,
+  getDefaultMemberByProject
+} from '/src/utils/util.js'
 import { Plus} from '@element-plus/icons-vue'
 
 export default {
@@ -210,34 +218,28 @@ export default {
     Plus,
   },
   data() {
+    const currentProject = normalizeProject(
+      storage.get(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT) || APP_CONFIG.DEFAULTS.CURRENT_PROJECT
+    );
     return {
       // 当前企划
-      currentProject: storage.get(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT) || APP_CONFIG.DEFAULTS.CURRENT_PROJECT,
-      selectedMember: storage.get(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER) || this.getDefaultMember(),
+      currentProject,
+      selectedMember: storage.get(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER) || getDefaultMemberByProject(currentProject),
       defaultSearchEngine: storage.get(APP_CONFIG.STORAGE_KEYS.DEFAULT_SEARCH_ENGINE) || APP_CONFIG.DEFAULTS.SEARCH_ENGINE,
       customBgUrl: storage.get(APP_CONFIG.STORAGE_KEYS.CUSTOM_BG_URL) || null,
-      showTimeDisplay: this.parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_TIME_DISPLAY), APP_CONFIG.DEFAULTS.SHOW_TIME_DISPLAY),
-      showSearchBox: this.parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_SEARCH_BOX), APP_CONFIG.DEFAULTS.SHOW_SEARCH_BOX),
+      showTimeDisplay: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_TIME_DISPLAY), APP_CONFIG.DEFAULTS.SHOW_TIME_DISPLAY),
+      showSearchBox: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_SEARCH_BOX), APP_CONFIG.DEFAULTS.SHOW_SEARCH_BOX),
       searchBoxSize: storage.get(APP_CONFIG.STORAGE_KEYS.SEARCH_BOX_SIZE) || APP_CONFIG.DEFAULTS.SEARCH_BOX_SIZE,
-      showBottomBookmarkBar: this.parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_BOTTOM_BOOKMARK_BAR), APP_CONFIG.DEFAULTS.SHOW_BOTTOM_BOOKMARK_BAR),
-      showToolbarButton: this.parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_TOOLBAR_BUTTON), APP_CONFIG.DEFAULTS.SHOW_TOOLBAR_BUTTON),
-      showSakura: this.parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_SAKURA), APP_CONFIG.DEFAULTS.SHOW_SAKURA)
+      showBottomBookmarkBar: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_BOTTOM_BOOKMARK_BAR), APP_CONFIG.DEFAULTS.SHOW_BOTTOM_BOOKMARK_BAR),
+      showToolbarButton: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_TOOLBAR_BUTTON), APP_CONFIG.DEFAULTS.SHOW_TOOLBAR_BUTTON),
+      showSakura: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_SAKURA), APP_CONFIG.DEFAULTS.SHOW_SAKURA),
+      optionsStorageListener: null,
+      optionsChromeStorageListener: null
     };
   },
   methods: {
     // 解析布尔设置
-    parseBooleanSetting(value, defaultValue) {
-      if (value === null || value === undefined) {
-        return defaultValue;
-      }
-      if (typeof value === 'boolean') {
-        return value;
-      }
-      if (typeof value === 'string') {
-        return value === 'true';
-      }
-      return defaultValue;
-    },
+    parseBooleanSetting,
     
     // 处理时间显示开关变更
     handleTimeDisplayChange(value) {
@@ -306,7 +308,10 @@ export default {
       this.selectedMember = memberName;
       try {
         storage.set(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER, memberName);
-        notifyNewTab('THEME_CHANGE', { memberName });
+        notifyNewTab('THEME_CHANGE', {
+          currentProject: this.currentProject,
+          memberName
+        });
       } catch (error) {
         console.error('保存主题设置失败:', error);
         this.$message.error('保存设置失败，请重试');
@@ -336,6 +341,8 @@ export default {
         storage.set(APP_CONFIG.STORAGE_KEYS.SHOW_SEARCH_BOX, this.showSearchBox);
         storage.set(APP_CONFIG.STORAGE_KEYS.SEARCH_BOX_SIZE, this.searchBoxSize);
         storage.set(APP_CONFIG.STORAGE_KEYS.SHOW_BOTTOM_BOOKMARK_BAR, this.showBottomBookmarkBar);
+        storage.set(APP_CONFIG.STORAGE_KEYS.SHOW_TOOLBAR_BUTTON, this.showToolbarButton);
+        storage.set(APP_CONFIG.STORAGE_KEYS.SHOW_SAKURA, this.showSakura);
         
         // 保存自定义背景图
         if (this.customBgUrl) {
@@ -344,7 +351,11 @@ export default {
           storage.remove(APP_CONFIG.STORAGE_KEYS.CUSTOM_BG_URL);
         }
         
-        // 通知新标签页设置变更
+        // 通知新标签页主题与设置变更（职责分离：普通设置通知不携带企划）
+        notifyNewTab('THEME_CHANGE', {
+          currentProject: this.currentProject,
+          memberName: this.selectedMember
+        });
         this.notifyNewTabSettingsChange();
         
         this.$message.success('设置已保存');
@@ -354,9 +365,9 @@ export default {
       }
     },
     
-    // 重置设置
+    // 重置设置（仅按白名单重置配置项，保护书签、已读记录、本地图库与当前企划）
     resetSettings() {
-      this.$confirm('确定要重置所有设置吗？', '确认重置', {
+      this.$confirm('确定要重置所有设置吗？（书签与阅读记录将被保留）', '确认重置', {
         confirmButtonText: '确定',
         cancelButtonText: '取消',
         type: 'warning'
@@ -369,8 +380,14 @@ export default {
           this.showSearchBox = APP_CONFIG.DEFAULTS.SHOW_SEARCH_BOX;
           this.searchBoxSize = APP_CONFIG.DEFAULTS.SEARCH_BOX_SIZE;
           this.showBottomBookmarkBar = APP_CONFIG.DEFAULTS.SHOW_BOTTOM_BOOKMARK_BAR;
-          
-          storage.clear();
+          this.showToolbarButton = APP_CONFIG.DEFAULTS.SHOW_TOOLBAR_BUTTON;
+          this.showSakura = APP_CONFIG.DEFAULTS.SHOW_SAKURA;
+
+          storage.removeKeys(APP_CONFIG.RESETTABLE_SETTING_KEYS);
+          notifyNewTab('THEME_CHANGE', {
+            currentProject: this.currentProject,
+            memberName: this.selectedMember
+          });
           this.notifyNewTabSettingsChange();
           this.$message.success('设置已重置');
         } catch (error) {
@@ -382,7 +399,7 @@ export default {
       });
     },
     
-    // 通知新标签页设置变更
+    // 通知新标签页普通设置变更（严禁携带 currentProject，避免旧 Options 页回滚企划）
     notifyNewTabSettingsChange() {
       notifyNewTab('SETTINGS_CHANGE', { 
         defaultSearchEngine: this.defaultSearchEngine,
@@ -395,10 +412,22 @@ export default {
         showSakura: this.showSakura
       });
     },
+
+    // 被动同步外部企划/成员变化（不回写存储）
+    syncExternalProjectAndMember(project, memberName) {
+      const nextProject = normalizeProject(project || this.currentProject);
+      this.currentProject = nextProject;
+      const validMembers = nextProject === 'shinymasu' ? shinymasuMembers : gakumasuMembers;
+      if (memberName && validMembers.some(m => m.name === memberName)) {
+        this.selectedMember = memberName;
+      } else if (!validMembers.some(m => m.name === this.selectedMember)) {
+        this.selectedMember = getDefaultMemberByProject(nextProject);
+      }
+    },
     
     // 获取当前企划的默认成员
     getDefaultMember() {
-      return this.currentProject === 'gakumasu' ? gakumasuDefaultMembers : shinymasuDefaultMembers;
+      return getDefaultMemberByProject(this.currentProject);
     },
 
     // 获取成员显示名称
@@ -409,99 +438,121 @@ export default {
     
     // 获取成员项样式
     getMemberItemStyle(member) {
-      const hex = member.color;
-      const r = parseInt(hex.substring(0, 2), 16);
-      const g = parseInt(hex.substring(2, 4), 16);
-      const b = parseInt(hex.substring(4, 6), 16);
-      
+      const rgb = hexToRgb(member.color);
       return {
-        borderColor: `rgb(${r}, ${g}, ${b})`,
+        borderColor: `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})`,
         backgroundColor: this.selectedMember === member.name 
-          ? `rgba(${r}, ${g}, ${b}, 0.2)` 
+          ? toRgba(rgb, 0.2)
           : 'rgba(255, 255, 255, 0.1)'
       };
     },
     
     // 图片上传前验证
     beforeBgUpload(file) {
-      const isImage = file.type.startsWith('image/');
+      const isImage = file && typeof file.type === 'string' && file.type.startsWith('image/');
       if (!isImage) {
         this.$message.error('只能上传图片文件!');
         return false;
       }
       
-      // 检查文件大小
-      const fileSizeMB = file.size / 1024 / 1024;
-      if (fileSizeMB > APP_CONFIG.UPLOAD.MAX_FILE_SIZE / 1024 / 1024) {
+      // 检查文件大小（允许恰好等于 MAX_FILE_SIZE）
+      if (file.size > APP_CONFIG.UPLOAD.MAX_FILE_SIZE) {
         this.$message.error(`图片大小不能超过 ${APP_CONFIG.UPLOAD.MAX_FILE_SIZE / 1024 / 1024}MB!`);
         return false;
       }
       
       return true;
     },
-    
-    // 处理图片上传
-    handleBgUpload(options) {
-      const file = options.file;
-      const fileSizeMB = file.size / 1024 / 1024;
-      
-      if (fileSizeMB < APP_CONFIG.UPLOAD.COMPRESS_THRESHOLD / 1024 / 1024) {
-        // 小于压缩阈值，不压缩
-        this.processImage(file, 1.0);
-      } else if (fileSizeMB < APP_CONFIG.UPLOAD.MAX_FILE_SIZE / 1024 / 1024) {
-        // 在阈值和最大值之间，轻微压缩
-        this.processImage(file, APP_CONFIG.UPLOAD.COMPRESS_QUALITY);
-      } else {
-        // 大于最大值，不允许上传（已在beforeBgUpload中处理）
+
+    // 统一处理已校验的上传图片
+    processUploadedFile(file) {
+      if (!file || file.size > APP_CONFIG.UPLOAD.MAX_FILE_SIZE) {
         return;
+      }
+      if (file.size < APP_CONFIG.UPLOAD.COMPRESS_THRESHOLD) {
+        this.processImage(file, 1.0, 0);
+      } else {
+        this.processImage(file, APP_CONFIG.UPLOAD.COMPRESS_QUALITY, 0);
       }
     },
     
-    // 处理图片压缩
-    processImage(file, quality) {
+    // 处理图片上传
+    handleBgUpload(options) {
+      this.processUploadedFile(options?.file);
+    },
+    
+    // 处理图片压缩（带最大重试次数、最低质量下限、Blob 回收与容量异常捕获）
+    processImage(file, quality, attempt = 0) {
+      const MAX_ATTEMPTS = 6;
+      const MIN_QUALITY = 0.2;
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        this.$message.error('浏览器不支持图片处理');
+        return;
+      }
+
       const img = new Image();
-      
-      img.onload = () => {
-        // 计算压缩后的尺寸
-        let { width, height } = img;
-        
-        if (quality < 1.0) {
-          // 轻微压缩：适当缩小尺寸
-          const maxSize = APP_CONFIG.UPLOAD.MAX_IMAGE_WIDTH;
-          if (width > maxSize) {
-            height = (height * maxSize) / width;
-            width = maxSize;
-          }
-        }
-        
-        canvas.width = width;
-        canvas.height = height;
-        
-        // 绘制图片
-        ctx.drawImage(img, 0, 0, width, height);
-        
-        // 生成压缩后的Data URL
-        const compressedDataUrl = canvas.toDataURL('image/jpeg', quality);
-        
-        // 检查压缩后的大小
-        const compressedSizeMB = (compressedDataUrl.length * 0.75) / 1024 / 1024; // base64解码后的大小
-        
-        if (compressedSizeMB > 3) {
-          // 如果压缩后仍然太大，进一步压缩
-          this.processImage(file, quality * 0.7);
-          return;
-        }
-        
-        this.customBgUrl = compressedDataUrl;
-        // 立即保存到localStorage
-        storage.set(APP_CONFIG.STORAGE_KEYS.CUSTOM_BG_URL, this.customBgUrl);
-        // 通知新标签页
-        this.notifyNewTabSettingsChange();
+      const objectUrl = URL.createObjectURL(file);
+
+      const cleanup = () => {
+        URL.revokeObjectURL(objectUrl);
       };
-      
-      img.src = URL.createObjectURL(file);
+
+      img.onerror = () => {
+        cleanup();
+        this.$message.error('图片加载失败，请更换有效图片重试');
+      };
+
+      img.onload = () => {
+        try {
+          let { width, height } = img;
+          const needsCompress = quality < 1.0 || attempt > 0;
+
+          if (needsCompress) {
+            const maxSize = APP_CONFIG.UPLOAD.MAX_IMAGE_WIDTH;
+            if (width > maxSize) {
+              height = Math.round((height * maxSize) / width);
+              width = maxSize;
+            }
+          }
+
+          canvas.width = width;
+          canvas.height = height;
+          ctx.drawImage(img, 0, 0, width, height);
+
+          // 小于压缩阈值的 PNG 保留透明通道，其余转 JPEG 以控制体积
+          const preservePng = !needsCompress && file.type === 'image/png';
+          const mimeType = preservePng ? 'image/png' : 'image/jpeg';
+          const compressedDataUrl = preservePng
+            ? canvas.toDataURL('image/png')
+            : canvas.toDataURL(mimeType, Math.max(quality, MIN_QUALITY));
+
+          const compressedSizeBytes = compressedDataUrl.length * 0.75;
+          if (compressedSizeBytes > APP_CONFIG.UPLOAD.COMPRESS_THRESHOLD) {
+            if (attempt >= MAX_ATTEMPTS || quality <= MIN_QUALITY) {
+              this.$message.error('图片压缩后仍超过存储限制，请选择更小的图片');
+              return;
+            }
+            const nextQuality = Math.max(MIN_QUALITY, Number((quality * 0.7).toFixed(2)));
+            this.processImage(file, nextQuality, attempt + 1);
+            return;
+          }
+
+          try {
+            storage.set(APP_CONFIG.STORAGE_KEYS.CUSTOM_BG_URL, compressedDataUrl);
+            this.customBgUrl = compressedDataUrl;
+            this.notifyNewTabSettingsChange();
+          } catch (storageError) {
+            console.error('保存背景图失败（可能超出存储配额）:', storageError);
+            this.$message.error('本地存储空间不足，请选择更小的背景图片');
+          }
+        } finally {
+          cleanup();
+        }
+      };
+
+      img.src = objectUrl;
     },
     
     // 删除自定义背景图
@@ -518,17 +569,9 @@ export default {
       input.type = 'file';
       input.accept = 'image/*';
       input.onchange = (e) => {
-        const file = e.target.files[0];
+        const file = e.target.files?.[0];
         if (file && this.beforeBgUpload(file)) {
-          const fileSizeMB = file.size / 1024 / 1024;
-          
-          if (fileSizeMB < APP_CONFIG.UPLOAD.COMPRESS_THRESHOLD / 1024 / 1024) {
-            // 小于压缩阈值，不压缩
-            this.processImage(file, 1.0);
-          } else if (fileSizeMB < APP_CONFIG.UPLOAD.MAX_FILE_SIZE / 1024 / 1024) {
-            // 在阈值和最大值之间，轻微压缩
-            this.processImage(file, APP_CONFIG.UPLOAD.COMPRESS_QUALITY);
-          }
+          this.processUploadedFile(file);
         }
       };
       input.click();
@@ -546,6 +589,42 @@ export default {
     if (!validEngines.includes(this.defaultSearchEngine)) {
       this.defaultSearchEngine = APP_CONFIG.DEFAULTS.SEARCH_ENGINE;
       storage.set(APP_CONFIG.STORAGE_KEYS.DEFAULT_SEARCH_ENGINE, APP_CONFIG.DEFAULTS.SEARCH_ENGINE);
+    }
+
+    // 订阅外部企划与主题变更，防止长开 Options 页面持有过期企划 (B-02)
+    this.optionsStorageListener = (event) => {
+      if (event.key === APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT) {
+        this.syncExternalProjectAndMember(event.newValue, storage.get(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER));
+      } else if (event.key === APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER && event.newValue) {
+        this.syncExternalProjectAndMember(this.currentProject, event.newValue);
+      }
+    };
+    window.addEventListener('storage', this.optionsStorageListener);
+
+    if (typeof chrome !== 'undefined' && chrome?.storage?.onChanged) {
+      this.optionsChromeStorageListener = (changes, namespace) => {
+        if (namespace !== 'local') return;
+        if (changes.project_change?.newValue) {
+          const p = changes.project_change.newValue;
+          this.syncExternalProjectAndMember(p.currentProject, p.memberName);
+        } else if (changes.theme_change?.newValue) {
+          const t = changes.theme_change.newValue;
+          if (!t.currentProject || t.currentProject === this.currentProject) {
+            this.syncExternalProjectAndMember(this.currentProject, t.memberName);
+          }
+        }
+      };
+      chrome.storage.onChanged.addListener(this.optionsChromeStorageListener);
+    }
+  },
+  beforeUnmount() {
+    if (this.optionsStorageListener) {
+      window.removeEventListener('storage', this.optionsStorageListener);
+      this.optionsStorageListener = null;
+    }
+    if (this.optionsChromeStorageListener && typeof chrome !== 'undefined' && chrome?.storage?.onChanged) {
+      chrome.storage.onChanged.removeListener(this.optionsChromeStorageListener);
+      this.optionsChromeStorageListener = null;
     }
   },
   computed: {
@@ -587,10 +666,7 @@ export default {
       const member = this.members.find(m => m.name === this.selectedMember);
       if (!member) return { color: '#667eea', bgImage: '' };
       
-      const hex = member.color;
-      const r = parseInt(hex.substring(0, 2), 16);
-      const g = parseInt(hex.substring(2, 4), 16);
-      const b = parseInt(hex.substring(4, 6), 16);
+      const { r, g, b } = hexToRgb(member.color);
       
       return {
         color: `rgb(${r}, ${g}, ${b})`,

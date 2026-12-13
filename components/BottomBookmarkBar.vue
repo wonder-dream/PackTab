@@ -40,7 +40,7 @@ export default {
       if (e.deltaY > 0) el.scrollLeft += scrollAmount; else el.scrollLeft -= scrollAmount;
     },
     handleIconError(event) { event.target.src = '/utils/collect.png'; },
-    openBookmarkUrl(url) { if (url) window.open(url, '_blank'); }
+    openBookmarkUrl(url) { if (url) window.open(url, '_blank', 'noopener,noreferrer'); }
   }
 }
 </script>

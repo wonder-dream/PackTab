@@ -54,6 +54,15 @@
 
 <script>
 import { APP_CONFIG } from '/src/utils/appConfig.js'
+import {
+  BOOKMARKS_KEY,
+  MAX_BOOKMARKS,
+  loadBookmarks,
+  addBookmarkToStore,
+  removeBookmarkFromStore,
+  getWebsiteIcon,
+  isValidDomain
+} from '/src/utils/bookmarkStore.js'
 import AddBookmarkForm from '/components/AddBookmarkForm.vue'
 
 export default {
@@ -69,7 +78,8 @@ export default {
       bookmarks: [],
       addBookmarkDialogVisible: false,
       newBookmark: { url: '', title: '', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL + 'collect.png' },
-      urlInputTimer: null
+      urlInputTimer: null,
+      bookmarkStorageListener: null
     };
   },
   methods: {
@@ -77,11 +87,13 @@ export default {
     emitBack() { this.$emit('back'); },
     utils(name) { return APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL + name; },
     handleIconError(e) { e.target.src = this.utils('collect.png'); },
-    openBookmarkUrl(url) { if (url) window.open(url, '_blank'); },
-    deleteBookmark(bookmarkId) {
-      this.bookmarks = this.bookmarks.filter(b => b.id !== parseInt(bookmarkId));
-      this.saveBookmarksToStorage();
-      this.$emit('bookmarks-updated', [...this.bookmarks]);
+    openBookmarkUrl(url) { if (url) window.open(url, '_blank', 'noopener,noreferrer'); },
+    async deleteBookmark(bookmarkId) {
+      const result = await removeBookmarkFromStore(bookmarkId);
+      if (result.removed) {
+        this.bookmarks = result.bookmarks;
+        this.$emit('bookmarks-updated', [...this.bookmarks]);
+      }
     },
     handleBookmarkClick(item) {
       if (item.id === 'add-bookmark') {
@@ -91,10 +103,16 @@ export default {
       }
     },
     openAddBookmarkDialog() {
-      this.addBookmarkDialogVisible = true;
       this.resetNewBookmarkForm();
+      this.addBookmarkDialogVisible = true;
     },
-    closeAddBookmarkDialog() { this.addBookmarkDialogVisible = false; },
+    closeAddBookmarkDialog() {
+      if (this.urlInputTimer) {
+        clearTimeout(this.urlInputTimer);
+        this.urlInputTimer = null;
+      }
+      this.addBookmarkDialogVisible = false;
+    },
     resetNewBookmarkForm() {
       this.newBookmark = { url: '', title: '', icon: this.utils('collect.png') };
     },
@@ -117,63 +135,30 @@ export default {
     async saveNewBookmark(model) {
       const urlRaw = (model?.url || this.newBookmark.url || '').trim();
       if (!urlRaw) return;
-      let normalizedUrl = urlRaw;
-      if (!normalizedUrl.startsWith('http://') && !normalizedUrl.startsWith('https://')) {
-        normalizedUrl = 'https://' + normalizedUrl;
-      }
-      const icon = model?.icon || await this.getWebsiteIcon(normalizedUrl);
       const title = (model?.title || this.newBookmark.title || '').trim() || '新书签';
-      if (this.bookmarks.length >= 15) return;
-      const bookmark = { id: Date.now(), url: normalizedUrl, title, icon, createdAt: new Date().toISOString() };
-      this.bookmarks.push(bookmark);
-      this.saveBookmarksToStorage();
-      this.$emit('bookmarks-updated', [...this.bookmarks]);
-      this.closeAddBookmarkDialog();
-    },
-    saveBookmarksToStorage() { localStorage.setItem('userBookmarks', JSON.stringify(this.bookmarks)); },
-    loadBookmarksFromStorage() {
-      const savedBookmarksStr = localStorage.getItem('userBookmarks');
-      if (!savedBookmarksStr) return;
-      try {
-        const savedBookmarks = JSON.parse(savedBookmarksStr);
-        if (Array.isArray(savedBookmarks)) {
-          this.bookmarks = savedBookmarks.map(bookmark => {
-            try {
-              if (bookmark.url) {
-                const domain = new URL(bookmark.url).hostname;
-                if (this.isValidDomain(domain)) {
-                  bookmark.icon = `https://www.google.com/s2/favicons?domain=${domain}&sz=32`;
-                } else {
-                  bookmark.icon = this.utils('collect.png');
-                }
-              } else {
-                bookmark.icon = this.utils('collect.png');
-              }
-            } catch (_) {
-              bookmark.icon = this.utils('collect.png');
-            }
-            return bookmark;
-          });
-          // 初始加载后，同步父组件底部栏
-          this.$emit('bookmarks-updated', [...this.bookmarks]);
-        }
-      } catch (e) {
-        console.error('解析书签数据失败:', e);
+      const result = await addBookmarkToStore({ url: urlRaw, title });
+      if (result.added) {
+        this.bookmarks = result.bookmarks;
+        this.$emit('bookmarks-updated', [...this.bookmarks]);
+        this.closeAddBookmarkDialog();
+      } else if (result.bookmarks && result.bookmarks.length > 0) {
+        this.bookmarks = result.bookmarks;
+        this.$emit('bookmarks-updated', [...this.bookmarks]);
       }
+    },
+    loadBookmarksFromStorage() {
+      this.bookmarks = loadBookmarks();
+      // 初始加载或跨页同步后，通知父组件更新底部栏
+      this.$emit('bookmarks-updated', [...this.bookmarks]);
     },
     async getWebsiteIcon(url) {
-      try {
-        if (!url.startsWith('http://') && !url.startsWith('https://')) url = 'https://' + url;
-        const domain = new URL(url).hostname;
-        if (!this.isValidDomain(domain)) return this.utils('collect.png');
-        return `https://www.google.com/s2/favicons?domain=${domain}&sz=32`;
-      } catch (_) {
-        return this.utils('collect.png');
-      }
+      return getWebsiteIcon(url);
     },
     isValidDomain(domain) {
-      const domainRegex = /^[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]?(\.[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]?)*$/;
-      return domainRegex.test(domain) && domain.length > 3 && domain.length < 255;
+      return isValidDomain(domain);
+    },
+    hasOpenAddDialog() {
+      return this.addBookmarkDialogVisible;
     }
   },
   computed: {
@@ -188,7 +173,7 @@ export default {
           canDelete: true
         });
       });
-      if (this.bookmarks.length < 15) {
+      if (this.bookmarks.length < MAX_BOOKMARKS) {
         items.push({
           id: 'add-bookmark',
           title: '新增书签',
@@ -199,9 +184,25 @@ export default {
       }
       return items;
     }
-  }
-  ,mounted() {
+  },
+  mounted() {
     this.loadBookmarksFromStorage();
+    this.bookmarkStorageListener = (event) => {
+      if (event.key === BOOKMARKS_KEY || event.key === null) {
+        this.loadBookmarksFromStorage();
+      }
+    };
+    window.addEventListener('storage', this.bookmarkStorageListener);
+  },
+  beforeUnmount() {
+    if (this.urlInputTimer) {
+      clearTimeout(this.urlInputTimer);
+      this.urlInputTimer = null;
+    }
+    if (this.bookmarkStorageListener) {
+      window.removeEventListener('storage', this.bookmarkStorageListener);
+      this.bookmarkStorageListener = null;
+    }
   }
 }
 </script>

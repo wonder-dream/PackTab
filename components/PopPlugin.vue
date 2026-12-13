@@ -15,7 +15,7 @@
                 style="width: 50px; height: 50px; border-radius: 50%;"
                 draggable="false"
               />
-              <h3 class="theme-name">{{ getMemberDisplayName(selectedMember) }}</h3>
+              <h3 class="theme-name">{{ getMemberDisplayName(selectedMember, currentProject) }}</h3>
             </div>
           </div>
         </div>
@@ -75,15 +75,18 @@
 import { APP_CONFIG } from '/src/utils/appConfig.js'
 import { members as gakumasuMembers, DEFAULT_MEMBERS as gakumasuDefaultMembers, IMAGE_URL as gakumasuImageUrl, HEAD_IMAGE_PREFIX as gakumasuHeadImagePrefix } from '/src/utils/gakumasuConfig.js'
 import { members as shinymasuMembers, DEFAULT_MEMBERS as shinymasuDefaultMembers, IMAGE_URL as shinymasuImageUrl, HEAD_IMAGE_PREFIX as shinymasuHeadImagePrefix } from '/src/utils/shinymasuConfig.js'
-import { hexToRgb, toRgba, getMemberDisplayName, storage, notifyNewTab } from '/src/utils/util.js'
+import { hexToRgb, toRgba, getMemberDisplayName, getDefaultMemberByProject, normalizeProject, storage, notifyNewTab } from '/src/utils/util.js'
 
 export default {
   name: "PopPlugin",
   data() {
+    const currentProject = normalizeProject(
+      storage.get(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT) || APP_CONFIG.DEFAULTS.CURRENT_PROJECT
+    );
     return {
       // 当前企划
-      currentProject: storage.get(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT) || APP_CONFIG.DEFAULTS.CURRENT_PROJECT,
-      selectedMember: storage.get(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER) || this.getDefaultMember()
+      currentProject,
+      selectedMember: storage.get(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER) || getDefaultMemberByProject(currentProject)
     };
   },
   methods: {
@@ -93,20 +96,32 @@ export default {
     
     // 获取当前企划的默认成员
     getDefaultMember() {
-      return this.currentProject === 'gakumasu' ? gakumasuDefaultMembers : shinymasuDefaultMembers;
+      return getDefaultMemberByProject(this.currentProject);
     },
     
     // 切换成员主题
     changeMemberTheme(memberName) {
       this.selectedMember = memberName;
       storage.set(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER, memberName);
-      notifyNewTab('THEME_CHANGE', { memberName });
+      notifyNewTab('THEME_CHANGE', {
+        currentProject: this.currentProject,
+        memberName
+      });
     },
     
     // 跳转到设置页面
     goToSettings() {
+      if (chrome?.runtime?.openOptionsPage) {
+        try {
+          chrome.runtime.openOptionsPage();
+          if (window?.close) window.close();
+          return;
+        } catch (_) {
+          // 回退到打开 options.html
+        }
+      }
+
       const url = chrome?.runtime?.getURL ? chrome.runtime.getURL('options.html') : 'options.html';
-      
       if (chrome?.tabs?.create) {
         try {
           chrome.tabs.create({ url });

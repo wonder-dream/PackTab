@@ -11,11 +11,11 @@
         <div class="add-bookmark-form">
           <div class="form-group">
             <label class="form-label">网址地址</label>
-            <input v-model="model.url" type="url" class="form-input" placeholder="请输入网址，如：https://www.bilibili.com" @input="onUrlInput" @keydown.enter.stop.prevent="emitSave" @keydown.tab.stop.prevent="focusNext" ref="urlInput" />
+            <input v-model="model.url" type="url" class="form-input" placeholder="请输入网址，如：https://www.bilibili.com" @input="onUrlInput" @keydown.enter.stop.prevent="onEnterKey" @keydown.tab.stop.prevent="focusNext" ref="urlInput" />
           </div>
           <div class="form-group">
             <label class="form-label">备注</label>
-            <input v-model="model.title" type="text" class="form-input" placeholder="请输入备注，如：哔哩哔哩" maxlength="20" @keydown.enter.stop.prevent="emitSave" @keydown.tab.stop.prevent="focusNext" ref="titleInput" />
+            <input v-model="model.title" type="text" class="form-input" placeholder="请输入备注，如：哔哩哔哩" maxlength="20" @keydown.enter.stop.prevent="onEnterKey" @keydown.tab.stop.prevent="focusNext" ref="titleInput" />
           </div>
           <div class="form-group">
             <label class="form-label">图标预览</label>
@@ -48,10 +48,28 @@ export default {
     return { model: { ...this.value } };
   },
   watch: {
-    value: { deep: true, handler(v) { this.model = { ...v }; } }
+    // 仅在弹窗打开时从初始值重置表单，避免异步图标更新覆盖用户正在输入的备注
+    visible(isVisible) {
+      if (isVisible) {
+        this.model = {
+          url: this.value?.url || '',
+          title: this.value?.title || '',
+          icon: this.value?.icon || this.utils('collect.png')
+        };
+      }
+    },
+    'value.icon'(nextIcon) {
+      if (nextIcon) {
+        this.model.icon = nextIcon;
+      }
+    }
   },
   methods: {
     emitClose() { this.$emit('close'); },
+    onEnterKey(event) {
+      if (event?.isComposing) return;
+      this.emitSave();
+    },
     emitSave() { this.$emit('save', { ...this.model }); },
     onUrlInput() { this.$emit('url-input', this.model.url); },
     onIconError(e) { e.target.src = this.utils('collect.png'); },

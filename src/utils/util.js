@@ -1,14 +1,54 @@
-import { members } from '/src/utils/gakumasuConfig.js';
+import { APP_CONFIG } from './appConfig.js';
+import {
+  members as gakumasuMembers,
+  DEFAULT_MEMBERS as gakumasuDefaultMember
+} from './gakumasuConfig.js';
+import {
+  members as shinymasuMembers,
+  DEFAULT_MEMBERS as shinymasuDefaultMember
+} from './shinymasuConfig.js';
 
 // 通用 UI/数据工具函数
 
+export function normalizeProject(project) {
+  return project === 'shinymasu' ? 'shinymasu' : 'gakumasu';
+}
+
+export function getProjectMembers(project) {
+  return normalizeProject(project) === 'shinymasu' ? shinymasuMembers : gakumasuMembers;
+}
+
+export function getDefaultMemberByProject(project) {
+  return normalizeProject(project) === 'shinymasu' ? shinymasuDefaultMember : gakumasuDefaultMember;
+}
+
+export function parseBooleanSetting(value, defaultValue) {
+  if (value === null || value === undefined) {
+    return defaultValue;
+  }
+  if (typeof value === 'boolean') {
+    return value;
+  }
+  if (typeof value === 'string') {
+    if (value === 'true') return true;
+    if (value === 'false') return false;
+  }
+  return defaultValue;
+}
+
 // 将十六进制颜色转换为 { r, g, b }
 export function hexToRgb(hex) {
-  if (!hex) return { r: 0, g: 0, b: 0 };
-  const r = parseInt(hex.substring(0, 2), 16);
-  const g = parseInt(hex.substring(2, 4), 16);
-  const b = parseInt(hex.substring(4, 6), 16);
-  return { r, g, b };
+  if (!hex || typeof hex !== 'string') return { r: 0, g: 0, b: 0 };
+  const cleaned = hex.replace(/^#/, '');
+  if (cleaned.length < 6) return { r: 0, g: 0, b: 0 };
+  const r = parseInt(cleaned.substring(0, 2), 16);
+  const g = parseInt(cleaned.substring(2, 4), 16);
+  const b = parseInt(cleaned.substring(4, 6), 16);
+  return {
+    r: Number.isNaN(r) ? 0 : r,
+    g: Number.isNaN(g) ? 0 : g,
+    b: Number.isNaN(b) ? 0 : b
+  };
 }
 
 // 生成 rgba 字符串
@@ -16,26 +56,41 @@ export function toRgba(rgb, alpha) {
   return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${alpha})`;
 }
 
-// 通过显示名获取成员
-export function getMemberByName(name) {
-  return members.find(m => m.name === name);
+// 通过内部名获取成员（支持指定企划，未指定时跨企划兜底）
+export function getMemberByName(name, project) {
+  if (!name) return undefined;
+  if (project) {
+    return getProjectMembers(project).find(m => m.name === name);
+  }
+  return (
+    gakumasuMembers.find(m => m.name === name) ||
+    shinymasuMembers.find(m => m.name === name)
+  );
 }
 
-// 通过 twitter 账号获取成员
-export function getMemberByTwitter(twitter) {
+// 通过 twitter 账号获取成员（支持指定企划，未指定时跨企划兜底）
+export function getMemberByTwitter(twitter, project) {
   const t = String(twitter || '').toLowerCase();
-  return members.find(m => m.twitter.toLowerCase() === t);
+  if (!t) return undefined;
+  if (project) {
+    return getProjectMembers(project).find(m => (m.twitter || '').toLowerCase() === t);
+  }
+  return (
+    gakumasuMembers.find(m => (m.twitter || '').toLowerCase() === t) ||
+    shinymasuMembers.find(m => (m.twitter || '').toLowerCase() === t)
+  );
 }
 
 // 获取成员显示名称
-export function getMemberDisplayName(memberName) {
-  const member = getMemberByName(memberName);
+export function getMemberDisplayName(memberName, project) {
+  const member = getMemberByName(memberName, project);
   return member ? member.memberName : memberName;
 }
 
 // 格式化日期时间
 export function formatDate(dateStr) {
   const date = new Date(dateStr);
+  if (Number.isNaN(date.getTime())) return String(dateStr || '');
   return date.toLocaleString('zh-CN', {
     year: 'numeric',
     month: '2-digit',
@@ -45,74 +100,99 @@ export function formatDate(dateStr) {
   });
 }
 
-// 处理推文文本链接和标签
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// 处理推文文本链接和标签（转义 HTML 特殊字符，仅放行 http/https 协议）
 export function convertLinks(text) {
   if (!text) return '';
 
   // 移除引用推文链接
-  const quoteLinkRegex = /(?:(?:https?:\/\/)?)(?:x\.com|twitter\.com|(?:[a-zA-Z0-9-]+\.)*nitter[^\s\/]*|(?:[a-zA-Z0-9-]+\.)*kuuro\.net)\/[A-Za-z0-9_]+\/status\/\d+[^\s]*/gi;
-  const withoutQuoteLinks = text.replace(quoteLinkRegex, '');
+  const quoteLinkRegex = /(?:(?:https?:\/\/)?)(?:x\.com|twitter\.com|(?:[a-zA-Z0-9-]+\.)*nitter[^\s/]*|(?:[a-zA-Z0-9-]+\.)*kuuro\.net)\/[A-Za-z0-9_]+\/status\/\d+[^\s]*/gi;
+  const withoutQuoteLinks = String(text).replace(quoteLinkRegex, '');
 
   // 转义 HTML 并处理换行
-  let processedText = withoutQuoteLinks
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/\n/g, '<br/>')
-      .trim();
-  
-  // 高亮普通链接
-  processedText = processedText.replace(/(https?:\/\/[a-zA-Z0-9\-._~:\/?#[\]@!$&'()*+,;=%]+)/g, (match, url) => {
-    return `<a href="${url}" target="_blank" style="color: #409EFF;">${url}</a>`;
+  let processedText = escapeHtml(withoutQuoteLinks)
+    .replace(/\n/g, '<br/>')
+    .trim();
+
+  // 高亮普通链接（仅允许 http/https，且不包含引号等已转义实体边界）
+  processedText = processedText.replace(/(https?:\/\/[a-zA-Z0-9\-._~:/?#[\]@!$&()*+,;=%]+)/g, (match, url) => {
+    return `<a href="${url}" target="_blank" rel="noopener noreferrer" style="color: #409EFF;">${url}</a>`;
   });
-  
+
   // 高亮话题标签
   processedText = processedText.replace(/#([a-zA-Z0-9_\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]+)(?![^<]*<\/a>)/g, (match, hashtag) => {
-    return `<a href="https://x.com/search?q=%23${hashtag}" target="_blank" style="color: #409EFF;">#${hashtag}</a>`;
+    const encodedTag = encodeURIComponent(hashtag);
+    return `<a href="https://x.com/search?q=%23${encodedTag}" target="_blank" rel="noopener noreferrer" style="color: #409EFF;">#${hashtag}</a>`;
   });
-  
+
   return processedText;
 }
 
 // 获取图片URL（处理Nitter图片映射）
 export function getImageUrl(url) {
-  if (!url) return url;
+  if (!url || typeof url !== 'string') return url;
   try {
-    // 只处理 nitter 的 /pic/ 链接
-    if (/^https?:\/\/[^\s]*nitter[^\s]*\/pic\//.test(url) || /^https?:\/\/nt\.kuuro\.net\/pic\//.test(url)) {
-      const u = url.replace(/^https?:\/\/[^\s]*nitter[^\s]*/i, 'https://nt.kuuro.net')
-                   .replace(/^https?:\/\/nt\.kuuro\.net/i, 'https://nt.kuuro.net');
-      // 解码 path 后做规则转换
-      const path = decodeURIComponent(u.split('/pic/')[1] || '');
-      // 几种常见前缀
-      // media/<filename> → pbs.twimg.com/media/<filename>
-      if (path.startsWith('media/')) {
-        return `https://pbs.twimg.com/${path}`;
-      }
-      // card_img/<id>/<rest>?format=jpg&name=800x419 → pbs.twimg.com/card_img/<id>/<rest>?format=jpg&name=orig
-      if (path.startsWith('card_img/')) {
-        const [p, query = ''] = path.split('?');
-        const sp = new URLSearchParams(query);
-        if (sp.has('name')) sp.set('name', 'orig');
-        return `https://pbs.twimg.com/${p}?${sp.toString()}`;
-      }
-      // amplify_video_thumb/... → pbs.twimg.com/amplify_video_thumb/...
-      if (path.startsWith('amplify_video_thumb/')) {
-        return `https://pbs.twimg.com/${path}`;
-      }
-      // img/<...> → pbs 也可以直连
-      if (path.startsWith('img/')) {
-        return `https://pbs.twimg.com/${path}`;
-      }
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return url;
     }
-  } catch (e) {
-    // ignore
+
+    const host = parsed.hostname.toLowerCase();
+    const isNitterHost = host.includes('nitter') || host === 'nt.kuuro.net';
+    if (!isNitterHost || !parsed.pathname.startsWith('/pic/')) {
+      return url;
+    }
+
+    const rawPicPath = parsed.pathname.slice('/pic/'.length);
+    const decodedPath = decodeURIComponent(rawPicPath).replace(/^\/+/, '');
+    const combinedQuery = parsed.search ? parsed.search.slice(1) : '';
+
+    // media/<filename> → pbs.twimg.com/media/<filename>
+    if (decodedPath.startsWith('media/')) {
+      return combinedQuery
+        ? `https://pbs.twimg.com/${decodedPath}?${combinedQuery}`
+        : `https://pbs.twimg.com/${decodedPath}`;
+    }
+
+    // card_img/<id>/<rest>?format=jpg&name=800x419 → pbs.twimg.com/card_img/<id>/<rest>?format=jpg&name=orig
+    if (decodedPath.startsWith('card_img/')) {
+      const [p, embeddedQuery = ''] = decodedPath.split('?');
+      const sp = new URLSearchParams(embeddedQuery || combinedQuery);
+      if (sp.has('name')) sp.set('name', 'orig');
+      const qs = sp.toString();
+      return qs ? `https://pbs.twimg.com/${p}?${qs}` : `https://pbs.twimg.com/${p}`;
+    }
+
+    // amplify_video_thumb/... → pbs.twimg.com/amplify_video_thumb/...
+    if (decodedPath.startsWith('amplify_video_thumb/')) {
+      return combinedQuery
+        ? `https://pbs.twimg.com/${decodedPath}?${combinedQuery}`
+        : `https://pbs.twimg.com/${decodedPath}`;
+    }
+
+    // img/<...> → pbs 也可以直连
+    if (decodedPath.startsWith('img/')) {
+      return combinedQuery
+        ? `https://pbs.twimg.com/${decodedPath}?${combinedQuery}`
+        : `https://pbs.twimg.com/${decodedPath}`;
+    }
+  } catch (_) {
+    // 非法 URL 原样返回
   }
   return url;
 }
 
 // 判断是否为card_img格式的图片URL
 export function isCardImgUrl(url) {
-  return url && url.includes('nitter.kuuro.net/pic/card_img');
+  return Boolean(url && typeof url === 'string' && url.includes('nitter.kuuro.net/pic/card_img'));
 }
 
 // 存储工具函数
@@ -126,51 +206,83 @@ export const storage = {
       return value; // 如果不是JSON，返回原始字符串
     }
   },
-  
+
+  // 显式按字符串读取（专用于推文雪花 ID 等禁止被 JSON.parse 转为 Number 的字段）
+  getString(key) {
+    const value = localStorage.getItem(key);
+    if (value === null) return null;
+    try {
+      const parsed = JSON.parse(value);
+      if (typeof parsed === 'string') return parsed;
+    } catch {
+      // 原始字符串直接返回
+    }
+    return String(value);
+  },
+
   set(key, value) {
+    if (value === null || value === undefined) {
+      localStorage.removeItem(key);
+      return;
+    }
     if (typeof value === 'object') {
       localStorage.setItem(key, JSON.stringify(value));
     } else {
-      localStorage.setItem(key, value);
+      localStorage.setItem(key, String(value));
     }
   },
-  
+
+  setString(key, value) {
+    if (value === null || value === undefined) {
+      localStorage.removeItem(key);
+      return;
+    }
+    localStorage.setItem(key, String(value));
+  },
+
   remove(key) {
     localStorage.removeItem(key);
   },
-  
+
+  // 按白名单清除设置键，保护书签、已读记录、图库配置等用户数据
+  removeKeys(keys = APP_CONFIG.RESETTABLE_SETTING_KEYS) {
+    if (!Array.isArray(keys)) return;
+    keys.forEach((key) => localStorage.removeItem(key));
+  },
+
   clear() {
     localStorage.clear();
   }
 };
 
-// 通知工具函数
-export function notifyNewTab(type, data) {
-  // Chrome storage 通知
-  if (chrome?.storage) {
+// 通知工具函数：统一 chrome.storage.local 与扩展消息协议
+export function notifyNewTab(type, data = {}) {
+  const payload = { ...data, timestamp: Date.now() };
+  const storageKey = String(type || '').toLowerCase();
+
+  // Chrome storage 通知（扩展页面跨上下文主通道）
+  if (typeof chrome !== 'undefined' && chrome?.storage?.local) {
     try {
-      chrome.storage.local.set({ 
-        [type.toLowerCase()]: { ...data, timestamp: Date.now() }
-      });
+      const result = chrome.storage.local.set({ [storageKey]: payload });
+      if (result && typeof result.catch === 'function') {
+        result.catch((error) => console.debug('Chrome storage 更新失败:', error));
+      }
     } catch (error) {
       console.debug('Chrome storage 更新失败:', error);
     }
   }
-  
-  // Chrome tabs 消息通知
-  if (chrome?.tabs) {
+
+  // Chrome runtime 广播通知（兼容已打开的扩展页面，同时携带 data 与展开字段）
+  if (typeof chrome !== 'undefined' && chrome?.runtime?.sendMessage) {
     try {
-      chrome.tabs.query({}, (tabs) => {
-        tabs.forEach(tab => {
-          if (tab.id && (tab.url?.includes('newtab.html') || tab.url?.includes('entrypoints/newtab/index.html'))) {
-            chrome.tabs.sendMessage(tab.id, { type, ...data });
-          }
+      const result = chrome.runtime.sendMessage({ type, data: payload, ...payload });
+      if (result && typeof result.catch === 'function') {
+        result.catch(() => {
+          // 无活跃监听页面时静默忽略
         });
-      });
+      }
     } catch (error) {
-      console.debug('发送消息失败:', error);
+      console.debug('发送 runtime 消息失败:', error);
     }
   }
 }
-
-

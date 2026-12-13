@@ -211,7 +211,7 @@
     </el-drawer>
     
     <!-- 工具箱按钮 -->
-    <div class="toolbar-button" @click="toolbarDialogVisible = true">
+    <div v-show="showToolbarButton" class="toolbar-button" @click="toolbarDialogVisible = true">
       <img :src="APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'ToolList.png'" alt="工具箱" class="toolbar-icon" draggable="false" />
     </div>
     
@@ -245,6 +245,7 @@
             
     <!-- 书签管理模态框（组件） -->
     <BookmarkManager
+      ref="bookmarkManager"
       :visible="bookmarkDialogVisible"
       :background-style="bookmarkBackgroundStyle"
       @bookmarks-updated="bookmarks = $event"
@@ -329,22 +330,31 @@ import LiveModal from '/components/LiveModal.vue'
 import BottomBookmarkBar from '/components/BottomBookmarkBar.vue'
 import { 
   hexToRgb, toRgba, getMemberDisplayName,
-  formatDate, convertLinks, getImageUrl, isCardImgUrl, storage, notifyNewTab
+  formatDate, convertLinks, getImageUrl, isCardImgUrl,
+  parseBooleanSetting, normalizeProject, getDefaultMemberByProject,
+  storage, notifyNewTab
 } from '/src/utils/util.js'
 
 export default {
   name: "NewTab",
   components: { ToolbarModal, BookmarkManager, LiveModal, BottomBookmarkBar },
   data() {
+    const currentProject = normalizeProject(
+      storage.get(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT) || APP_CONFIG.DEFAULTS.CURRENT_PROJECT
+    );
+    const savedEngine = storage.get(APP_CONFIG.STORAGE_KEYS.DEFAULT_SEARCH_ENGINE) || APP_CONFIG.DEFAULTS.SEARCH_ENGINE;
+    const engineIndex = searchEngines.findIndex(engine => engine.name === savedEngine);
+    const showSakura = parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_SAKURA), APP_CONFIG.DEFAULTS.SHOW_SAKURA);
+
     return {
       // 当前企划
-      currentProject: storage.get(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT) || APP_CONFIG.DEFAULTS.CURRENT_PROJECT,
+      currentProject,
       // 主题相关
-      selectMember: storage.get(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER) || this.getDefaultMember(),
+      selectMember: storage.get(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER) || getDefaultMemberByProject(currentProject),
       
       // 搜索相关
       searchValue: null,
-      searchIconIndex: this.getInitialSearchEngineIndex(),
+      searchIconIndex: engineIndex !== -1 ? engineIndex : 0,
       searchFocused: false,
       
       // 时间相关
@@ -357,18 +367,25 @@ export default {
       selectedFilterMember: null,
       filteredTwitterContent: [],
       imageLoadErrors: {},
-      settingsListener: null,
+      twitterRequestSeq: 0,
+      twitterAbortController: null,
+      localStorageListener: null,
+      chromeMessageListener: null,
+      chromeStorageListener: null,
       customBgUrl: storage.get(APP_CONFIG.STORAGE_KEYS.CUSTOM_BG_URL) || null,
-      localGalleryBgUrl: null, // 将在 mounted 中通过恢复逻辑设置
+      localGalleryBgUrl: null, // 将在 mounted 中按文件信息按需恢复
+      localGalleryBgObjectUrl: null, // 独立追踪背景 Blob URL 生命周期
       hasUnreadTweets: false, // 是否有未读推文
       
       // 界面显示控制
-      showTimeDisplay: this.parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_TIME_DISPLAY), APP_CONFIG.DEFAULTS.SHOW_TIME_DISPLAY),
-      showSearchBox: this.parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_SEARCH_BOX), APP_CONFIG.DEFAULTS.SHOW_SEARCH_BOX),
+      showTimeDisplay: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_TIME_DISPLAY), APP_CONFIG.DEFAULTS.SHOW_TIME_DISPLAY),
+      showSearchBox: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_SEARCH_BOX), APP_CONFIG.DEFAULTS.SHOW_SEARCH_BOX),
       searchBoxSize: storage.get(APP_CONFIG.STORAGE_KEYS.SEARCH_BOX_SIZE) || APP_CONFIG.DEFAULTS.SEARCH_BOX_SIZE,
-      showBottomBookmarkBar: this.parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_BOTTOM_BOOKMARK_BAR), APP_CONFIG.DEFAULTS.SHOW_BOTTOM_BOOKMARK_BAR),
+      showBottomBookmarkBar: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_BOTTOM_BOOKMARK_BAR), APP_CONFIG.DEFAULTS.SHOW_BOTTOM_BOOKMARK_BAR),
+      showToolbarButton: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_TOOLBAR_BUTTON), APP_CONFIG.DEFAULTS.SHOW_TOOLBAR_BUTTON),
       // 樱花特效
-      showSakura: this.parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_SAKURA), APP_CONFIG.DEFAULTS.SHOW_SAKURA),
+      showSakura,
+      sakuraEnabledIntent: showSakura,
       
       // 工具栏相关
       toolbarDialogVisible: false,
@@ -383,6 +400,10 @@ export default {
       galleryObjectUrls: [],
       galleryDb: null,
       galleryDirHandle: null,
+      galleryLoadingPromise: null,
+      galleryScanSeq: 0,
+      galleryBgRequestSeq: 0,
+      isUnmounted: false,
       // 版本更新信息
       versionDialogVisible: false,
       versionText: '',
@@ -390,21 +411,21 @@ export default {
       // 企划选择弹窗
       projectDialogVisible: false,
       toolbarItems: [
-        { id: 1, title: '书签', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'collect.png' },
-        { id: 2, title: 'イベント·ライブ', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'Live.png' },
-        { id: 3, title: '切换企划', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'changeProject.png' },
-        { id: 4, title: '本地图库', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'gallery.png' },
-        { id: 5, title: '版本更新信息', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'versionUpdate.png' },
-        { id: 6, title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' },
-        { id: 7, title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' },
-        { id: 8, title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' },
-        { id: 9, title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' },
-        { id: 10, title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' },
-        { id: 11, title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' },
-        { id: 12, title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' },
-        { id: 13, title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' },
-        { id: 14, title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' },
-        { id: 15, title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' }
+        { id: 1, action: 'bookmark', title: '书签', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'collect.png' },
+        { id: 2, action: 'live', title: 'イベント·ライブ', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'Live.png' },
+        { id: 3, action: 'project', title: '切换企划', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'changeProject.png' },
+        { id: 4, action: 'gallery', title: '本地图库', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'gallery.png' },
+        { id: 5, action: 'version', title: '版本更新信息', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'versionUpdate.png' },
+        { id: 6, action: 'pending', title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' },
+        { id: 7, action: 'pending', title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' },
+        { id: 8, action: 'pending', title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' },
+        { id: 9, action: 'pending', title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' },
+        { id: 10, action: 'pending', title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' },
+        { id: 11, action: 'pending', title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' },
+        { id: 12, action: 'pending', title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' },
+        { id: 13, action: 'pending', title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' },
+        { id: 14, action: 'pending', title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' },
+        { id: 15, action: 'pending', title: '機能追加予定', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'pending.png' }
       ]
     };
   },
@@ -412,25 +433,15 @@ export default {
     // 工具函数封装
     hexToRgb,
     toRgba,
-    getMemberDisplayName,
+    getMemberDisplayName(memberName) {
+      return getMemberDisplayName(memberName, this.currentProject);
+    },
     formatDate,
     convertLinks,
     getImageUrl,
     isCardImgUrl,
-    
-    // 解析布尔设置
-    parseBooleanSetting(value, defaultValue) {
-      if (value === null || value === undefined) {
-        return defaultValue;
-      }
-      if (typeof value === 'boolean') {
-        return value;
-      }
-      if (typeof value === 'string') {
-        return value === 'true';
-      }
-      return defaultValue;
-    },
+    parseBooleanSetting,
+
     // 导航栏滚轮横向滚动（不改变图标尺寸，仅滚动查看）
     onNavWheel(e) {
       const el = this.$refs.navScroll;
@@ -438,20 +449,7 @@ export default {
       const amount = 120;
       el.scrollLeft += (e.deltaY > 0 ? amount : -amount);
     },
-    // 导航栏滚轮横向滚动
-    onNavWheel(e) {
-      const el = this.$refs.navScroll;
-      if (!el) return;
-      const amount = 120;
-      if (e.deltaY > 0) el.scrollLeft += amount; else el.scrollLeft -= amount;
-    },
     
-    // 获取初始搜索引擎索引
-    getInitialSearchEngineIndex() {
-      const savedEngine = storage.get(APP_CONFIG.STORAGE_KEYS.DEFAULT_SEARCH_ENGINE) || APP_CONFIG.DEFAULTS.SEARCH_ENGINE;
-      const engineIndex = searchEngines.findIndex(engine => engine.name === savedEngine);
-      return engineIndex !== -1 ? engineIndex : 0;
-    },
     // 处理搜索框聚焦
     handleSearchFocus() {
       this.searchFocused = true;
@@ -479,8 +477,9 @@ export default {
       });
     },
     
-    // 启动时间更新
+    // 启动时间更新（幂等，防止重复创建定时器）
     startTimeUpdate() {
+      this.stopTimeUpdate();
       this.updateTime();
       this.timeInterval = setInterval(this.updateTime, APP_CONFIG.TIME_UPDATE_INTERVAL);
     },
@@ -492,16 +491,43 @@ export default {
         this.timeInterval = null;
       }
     },
+
+    hasActiveOverlay() {
+      return Boolean(
+        this.toolbarDialogVisible ||
+        this.bookmarkDialogVisible ||
+        this.liveDialogVisible ||
+        this.localGalleryDialogVisible ||
+        this.versionDialogVisible ||
+        this.projectDialogVisible ||
+        this.memberDrawerVisible ||
+        this.$refs.bookmarkManager?.hasOpenAddDialog?.()
+      );
+    },
     
-    // 键盘事件处理
+    // 键盘事件处理（避免拦截输入法组合态、弹窗或其他表单交互）
     async keyDown(e) {
+      if (e.isComposing || !this.showSearchBox || this.hasActiveOverlay()) {
+        return;
+      }
+
+      const activeEl = document.activeElement;
+      const isSearchInputFocused = activeEl === this.$refs.searchInput;
+      const isOtherEditable = activeEl && activeEl !== this.$refs.searchInput && (
+        activeEl.tagName === 'INPUT' ||
+        activeEl.tagName === 'TEXTAREA' ||
+        activeEl.isContentEditable
+      );
+      if (isOtherEditable) return;
+
       if (e.key === "Tab") {
-        e.preventDefault();
-        this.searchIconIndex = (this.searchIconIndex + 1) % this.searchEngines.length;
-      } else if (e.key === "Enter") {
+        if (isSearchInputFocused || activeEl === document.body || activeEl === null) {
+          e.preventDefault();
+          this.searchIconIndex = (this.searchIconIndex + 1) % this.searchEngines.length;
+        }
+      } else if (e.key === "Enter" && isSearchInputFocused) {
         const value = (this.searchValue ?? '').trim();
         if (!value) {
-          // 空内容时不触发搜索
           return;
         }
         await this.searchContent(value);
@@ -513,16 +539,17 @@ export default {
       const urlTemplate = this.searchEngines[this.searchIconIndex].urlTemplate;
       const encodedValue = encodeURIComponent(value);
       const searchUrl = urlTemplate.replace('%keyword%', encodedValue);
-      window.open(searchUrl, '_blank');
+      window.open(searchUrl, '_blank', 'noopener,noreferrer');
     },
     
     // 打开成员推特链接
     openMemberLink(index) {
       if (index === 0) {
         const url = this.currentProject === 'gakumasu' ? gakumasuOfficeTwitter : shinymasuOfficeTwitter;
-        if (url) window.open(url, '_blank');
+        if (url) window.open(url, '_blank', 'noopener,noreferrer');
       } else {
-        window.open(this.members[index - 1].link, '_blank');
+        const link = this.members[index - 1]?.link;
+        if (link) window.open(link, '_blank', 'noopener,noreferrer');
       }
     },
     // 获取成员头像名称（仅当前企划）
@@ -530,12 +557,31 @@ export default {
       const target = (this.members || []).find(m => (m.twitter || '').toLowerCase() === (memberTwitter || '').toLowerCase());
       return target ? target.name : 'default';
     },
+
+    abortPendingTwitterRequest() {
+      if (this.twitterAbortController) {
+        this.twitterAbortController.abort();
+        this.twitterAbortController = null;
+      }
+    },
     
-    // 获取推文数据（按当前企划成员过滤）
+    // 获取推文数据（按当前企划成员过滤，带请求取消与序号校验防止企划切换竞态）
     async getTwitterContent() {
+      this.abortPendingTwitterRequest();
+      const requestSeq = ++this.twitterRequestSeq;
+      const requestProject = this.currentProject;
+      const controller = new AbortController();
+      this.twitterAbortController = controller;
+
       try {
         const payload = { members: (this.members || []).map(m => (m.twitter || '').toLowerCase()).filter(Boolean) };
-        const res = await $axios.post(APP_CONFIG.TWITTER_API_ENDPOINT, payload);
+        const res = await $axios.post(APP_CONFIG.TWITTER_API_ENDPOINT, payload, {
+          signal: controller.signal
+        });
+        // 丢弃过期请求或已切换企划的响应
+        if (requestSeq !== this.twitterRequestSeq || requestProject !== this.currentProject) {
+          return;
+        }
         this.twitterContent = Array.isArray(res.data) ? res.data : [];
         // 先按企划过滤，再清除成员筛选
         this.filterTweetsByCurrentProject();
@@ -543,9 +589,16 @@ export default {
         // 检查是否有未读推文
         this.checkUnreadTweets();
       } catch (err) {
+        if (requestSeq !== this.twitterRequestSeq || err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') {
+          return;
+        }
         console.error('获取推文数据失败:', err);
         this.twitterContent = [];
         this.filteredTwitterContent = [];
+      } finally {
+        if (requestSeq === this.twitterRequestSeq) {
+          this.twitterAbortController = null;
+        }
       }
     },
     
@@ -599,24 +652,19 @@ export default {
     
     // 打开成员推特主页
     openMemberTwitterPage(memberTwitter) {
-      window.open(`https://x.com/${memberTwitter}`, '_blank');
+      if (memberTwitter) {
+        window.open(`https://x.com/${encodeURIComponent(memberTwitter)}`, '_blank', 'noopener,noreferrer');
+      }
     },
-    // 设置主题变更监听器
-    setupThemeChangeListener() {
-      const localStorageListener = (e) => {
-        if (e.key === APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER && e.newValue) {
-          this.handleThemeChange(e.newValue);
-        }
-      };
-      window.addEventListener('storage', localStorageListener);
-      this.localStorageListener = localStorageListener;
-    },
-    
-    // 设置设置变更监听器
+    // 设置统一跨页面状态变更监听器
     setupSettingsChangeListener() {
       const localStorageListener = (e) => {
-        if (e.key === APP_CONFIG.STORAGE_KEYS.DEFAULT_SEARCH_ENGINE && e.newValue) {
-          this.handleSearchEngineChange(e.newValue);
+        if (e.key === APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT) {
+          this.handleProjectSync(e.newValue, storage.get(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER));
+        } else if (e.key === APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER) {
+          this.handleThemeChange(e.newValue || this.getDefaultMember(), false);
+        } else if (e.key === APP_CONFIG.STORAGE_KEYS.DEFAULT_SEARCH_ENGINE) {
+          this.handleSearchEngineChange(e.newValue || APP_CONFIG.DEFAULTS.SEARCH_ENGINE);
         } else if (e.key === APP_CONFIG.STORAGE_KEYS.CUSTOM_BG_URL) {
           this.handleCustomBgChange(e.newValue);
         } else if (e.key === APP_CONFIG.STORAGE_KEYS.SHOW_TIME_DISPLAY) {
@@ -627,37 +675,84 @@ export default {
           this.handleSearchBoxSizeChange(e.newValue);
         } else if (e.key === APP_CONFIG.STORAGE_KEYS.SHOW_BOTTOM_BOOKMARK_BAR) {
           this.handleBottomBookmarkBarChange(e.newValue);
+        } else if (e.key === APP_CONFIG.STORAGE_KEYS.SHOW_TOOLBAR_BUTTON) {
+          this.handleToolbarButtonChange(e.newValue);
         } else if (e.key === APP_CONFIG.STORAGE_KEYS.SHOW_SAKURA) {
           this.handleSakuraChange(e.newValue);
         }
       };
       window.addEventListener('storage', localStorageListener);
-      this.settingsListener = localStorageListener;
+      this.localStorageListener = localStorageListener;
       
-      // 监听 Chrome 扩展消息
-      if (chrome?.runtime) {
-        chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+      // 监听 Chrome 扩展消息（严格隔离职责：仅 PROJECT_CHANGE 可切换企划，THEME_CHANGE 必须校验所属企划）
+      if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
+        this.chromeMessageListener = (message) => {
+          if (!message || !message.type) return;
+          const payload = message.data || message;
           if (message.type === 'SETTINGS_CHANGE') {
-            this.handleSettingsChange(message.data);
+            this.handleSettingsChange(payload);
+          } else if (message.type === 'THEME_CHANGE') {
+            if (payload.currentProject && payload.currentProject !== this.currentProject) {
+              return;
+            }
+            if (payload.memberName) {
+              this.handleThemeChange(payload.memberName, false);
+            }
+          } else if (message.type === 'PROJECT_CHANGE') {
+            this.handleProjectSync(payload.currentProject, payload.memberName);
           }
-        });
+        };
+        chrome.runtime.onMessage.addListener(this.chromeMessageListener);
       }
       
       // 监听 Chrome storage 变化
-      if (chrome?.storage) {
-        chrome.storage.onChanged.addListener((changes, namespace) => {
-          if (namespace === 'local') {
-            if (changes.settings_change) {
-              this.handleSettingsChange(changes.settings_change.newValue);
+      if (typeof chrome !== 'undefined' && chrome?.storage?.onChanged) {
+        this.chromeStorageListener = (changes, namespace) => {
+          if (namespace !== 'local') return;
+          if (changes.settings_change?.newValue) {
+            this.handleSettingsChange(changes.settings_change.newValue);
+          }
+          if (changes.theme_change?.newValue) {
+            const themePayload = changes.theme_change.newValue;
+            if (themePayload.currentProject && themePayload.currentProject !== this.currentProject) {
+              return;
+            }
+            if (themePayload.memberName) {
+              this.handleThemeChange(themePayload.memberName, false);
             }
           }
-        });
+          if (changes.project_change?.newValue) {
+            const projPayload = changes.project_change.newValue;
+            this.handleProjectSync(projPayload.currentProject, projPayload.memberName);
+          }
+        };
+        chrome.storage.onChanged.addListener(this.chromeStorageListener);
+      }
+    },
+
+    // 跨标签页同步企划与默认成员（切换企划时立即清空旧推文状态，避免短暂残留 C-05）
+    handleProjectSync(project, memberName) {
+      const nextProject = normalizeProject(project || APP_CONFIG.DEFAULTS.CURRENT_PROJECT);
+      const projectChanged = nextProject !== this.currentProject;
+      if (projectChanged) {
+        this.currentProject = nextProject;
+        this.twitterContent = [];
+        this.filteredTwitterContent = [];
+        this.selectedFilterMember = null;
+        this.hasUnreadTweets = false;
+      }
+      const nextMember = memberName && this.members.some(m => m.name === memberName)
+        ? memberName
+        : this.getDefaultMember();
+      this.selectMember = nextMember;
+      if (projectChanged) {
+        this.getTwitterContent();
       }
     },
     
     // 处理自定义背景图变更
     handleCustomBgChange(customBgUrl) {
-      this.customBgUrl = customBgUrl && customBgUrl.trim() !== '' ? customBgUrl : null;
+      this.customBgUrl = customBgUrl && String(customBgUrl).trim() !== '' ? customBgUrl : null;
       this.updateCustomBackground();
     },
     
@@ -676,19 +771,17 @@ export default {
           mainElement.classList.remove('has-custom-bg');
         }
       }
-      // 强制更新导航栏样式
-      this.$forceUpdate();
     },
     
-    // 处理主题变更
-    handleThemeChange(memberName) {
+    // 处理主题变更（完全交由 Vue computed 渲染，不再手写错误路径 DOM 样式）
+    handleThemeChange(memberName, persist = true) {
       const member = this.members.find(m => m.name === memberName);
       if (!member) return;
       
       this.selectMember = memberName;
-      storage.set(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER, memberName);
-      this.updateThemeStyles(memberName, member);
-      this.$forceUpdate();
+      if (persist) {
+        storage.set(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER, memberName);
+      }
     },
     
     // 处理搜索引擎变更
@@ -701,7 +794,7 @@ export default {
     
     // 处理时间显示变更
     handleTimeDisplayChange(showTimeDisplay) {
-      this.showTimeDisplay = this.parseBooleanSetting(showTimeDisplay, APP_CONFIG.DEFAULTS.SHOW_TIME_DISPLAY);
+      this.showTimeDisplay = parseBooleanSetting(showTimeDisplay, APP_CONFIG.DEFAULTS.SHOW_TIME_DISPLAY);
       if (this.showTimeDisplay) {
         this.startTimeUpdate();
       } else {
@@ -711,7 +804,7 @@ export default {
     
     // 处理搜索框变更
     handleSearchBoxChange(showSearchBox) {
-      this.showSearchBox = this.parseBooleanSetting(showSearchBox, APP_CONFIG.DEFAULTS.SHOW_SEARCH_BOX);
+      this.showSearchBox = parseBooleanSetting(showSearchBox, APP_CONFIG.DEFAULTS.SHOW_SEARCH_BOX);
     },
     
     // 处理搜索框大小变更
@@ -721,20 +814,18 @@ export default {
     
     // 处理底部书签栏显示变更
     handleBottomBookmarkBarChange(showBottomBookmarkBar) {
-      this.showBottomBookmarkBar = this.parseBooleanSetting(showBottomBookmarkBar, APP_CONFIG.DEFAULTS.SHOW_BOTTOM_BOOKMARK_BAR);
+      this.showBottomBookmarkBar = parseBooleanSetting(showBottomBookmarkBar, APP_CONFIG.DEFAULTS.SHOW_BOTTOM_BOOKMARK_BAR);
     },
 
     // 处理工具箱按钮显示变更
     handleToolbarButtonChange(showToolbarButton) {
-      const val = this.parseBooleanSetting(showToolbarButton, APP_CONFIG.DEFAULTS.SHOW_TOOLBAR_BUTTON);
-      const btn = document.querySelector('.toolbar-button');
-      if (btn) btn.style.display = val ? 'flex' : 'none';
+      this.showToolbarButton = parseBooleanSetting(showToolbarButton, APP_CONFIG.DEFAULTS.SHOW_TOOLBAR_BUTTON);
     },
     
-    // 处理设置变更（统一入口）
+    // 处理设置变更（普通设置入口严禁切换 currentProject，避免旧 Options 页回滚企划 B-02）
     handleSettingsChange(data) {
       if (!data) return;
-      
+
       if (data.defaultSearchEngine) {
         this.handleSearchEngineChange(data.defaultSearchEngine);
       }
@@ -758,26 +849,6 @@ export default {
       }
       if (data.showSakura !== undefined) {
         this.handleSakuraChange(data.showSakura);
-      }
-    },
-    
-    // 更新主题样式
-    updateThemeStyles(memberName, member) {
-      // 更新背景图片
-      const mainElement = document.querySelector('.mainStyle');
-      if (mainElement) {
-        mainElement.style.backgroundImage = `url('/idol/${memberName}.png')`;
-        mainElement.style.backgroundSize = 'cover';
-        mainElement.style.backgroundRepeat = 'no-repeat';
-      }
-      
-      // 只有在没有自定义背景图时才更新导航栏颜色
-      if (!this.customBgUrl) {
-        const menuElement = document.querySelector('.el-menu--horizontal');
-        if (menuElement) {
-          const rgb = this.hexToRgb(member.color);
-          menuElement.style.backgroundColor = this.toRgba(rgb, 0.4);
-        }
       }
     },
     
@@ -812,28 +883,26 @@ export default {
       this.markTweetsAsRead();
     },
     
-    // 检查是否有未读推文
+    // 检查是否有未读推文（显式按字符串比较，防止雪花 ID 精度丢失或类型不匹配）
     checkUnreadTweets() {
-      if (this.twitterContent.length === 0) {
+      if (this.filteredTwitterContent.length === 0) {
         this.hasUnreadTweets = false;
         return;
       }
-      // 获取当前企划的存储键
       const key = this.getLastReadKey();
-      // 获取当前第一条推文ID
-      const currentFirstTweetId = this.twitterContent[0].id;
-      // 获取本地存储的最后已读推文ID（按企划）
-      const lastReadTweetId = storage.get(key);
-      // 如果没有存储过或第一条推文ID不同，则显示未读
+      const currentFirstTweetId = String(this.filteredTwitterContent[0].id ?? '');
+      const lastReadTweetId = storage.getString(key);
       this.hasUnreadTweets = !lastReadTweetId || currentFirstTweetId !== lastReadTweetId;
     },
     
     // 标记推文为已读
     markTweetsAsRead() {
-      if (this.twitterContent.length > 0) {
-        const firstTweetId = this.twitterContent[0].id;
-        storage.set(this.getLastReadKey(), firstTweetId);
-        this.hasUnreadTweets = false;
+      if (this.filteredTwitterContent.length > 0) {
+        const firstTweetId = String(this.filteredTwitterContent[0].id ?? '');
+        if (firstTweetId) {
+          storage.setString(this.getLastReadKey(), firstTweetId);
+          this.hasUnreadTweets = false;
+        }
       }
     },
 
@@ -842,33 +911,27 @@ export default {
       return `lastReadTweetId:${this.currentProject}`;
     },
     
-    // 处理工具栏点击
+    // 处理工具栏点击（使用稳定 action 标识，不耦合文案）
     handleToolbarClick(item) {
-      if (item.id === 1 && item.title === '书签') {
-        // 点击书签，打开书签管理页面
+      const action = item?.action;
+      if (action === 'bookmark') {
         this.toolbarDialogVisible = false;
         this.bookmarkDialogVisible = true;
-      } else if (item.id === 2 && item.title === 'イベント·ライブ') {
-        // 点击Live，打开Live信息页面
+      } else if (action === 'live') {
         this.toolbarDialogVisible = false;
         this.liveDialogVisible = true;
-      } else if (item.id === 4 && item.title === '本地图库') {
-        // 打开本地图库
+      } else if (action === 'gallery') {
         this.toolbarDialogVisible = false;
         if (!this.localGalleryImages.length) {
           this.loadLocalGallery();
         }
         this.localGalleryDialogVisible = true;
-      } else if (item.id === 3 && item.title === '切换企划') {
-        // 点击切换企划 -> 打开企划选择弹窗
+      } else if (action === 'project') {
         this.toolbarDialogVisible = false;
         this.projectDialogVisible = true;
-      } else if (item.id === 5 && item.title === '版本更新信息') {
-        // 打开版本更新信息
+      } else if (action === 'version') {
         this.toolbarDialogVisible = false;
         this.openVersionModal();
-      } else {
-        // TODO: 实现其他功能
       }
     },
     async fetchVersionUpdate() {
@@ -901,62 +964,128 @@ export default {
       this.localGalleryDialogVisible = false;
       this.toolbarDialogVisible = true;
     },
-    // 读取本地图库静态图片（构建内置）或持久目录
-    async loadLocalGallery() {
-      try {
-        if (this.galleryDirHandle) {
-          await this.loadFromDirectoryHandle(this.galleryDirHandle);
-          return;
+    revokeGalleryThumbnailUrls() {
+      this.galleryObjectUrls.forEach((u) => {
+        if (u && u !== this.localGalleryBgObjectUrl) {
+          URL.revokeObjectURL(u);
         }
-        const saved = await this.getSavedGalleryDirHandle();
-        if (saved) {
-          try {
-            const perm = await saved.queryPermission?.({ mode: 'read' });
-            if (perm !== 'granted') await saved.requestPermission?.({ mode: 'read' });
-            this.galleryDirHandle = saved;
-            await this.loadFromDirectoryHandle(saved);
-          } catch (_) {
+      });
+      this.galleryObjectUrls = [];
+    },
+    revokeLocalGalleryBgObjectUrl() {
+      if (this.localGalleryBgObjectUrl) {
+        URL.revokeObjectURL(this.localGalleryBgObjectUrl);
+        this.localGalleryBgObjectUrl = null;
+      }
+    },
+    // 读取本地图库（所有目录扫描入口统一经由 scanDirectoryHandle 串行序号管理 B-04）
+    async loadLocalGallery() {
+      if (this.galleryLoadingPromise) {
+        return this.galleryLoadingPromise;
+      }
+      this.galleryLoadingPromise = (async () => {
+        try {
+          if (this.galleryDirHandle) {
+            await this.scanDirectoryHandle(this.galleryDirHandle);
+            return;
+          }
+          const saved = await this.getSavedGalleryDirHandle();
+          if (saved) {
+            try {
+              const perm = await saved.queryPermission?.({ mode: 'read' });
+              if (perm !== 'granted') {
+                const requested = await saved.requestPermission?.({ mode: 'read' });
+                if (requested && requested !== 'granted') {
+                  this.localGalleryImages = [];
+                  return;
+                }
+              }
+              this.galleryDirHandle = saved;
+              await this.scanDirectoryHandle(saved);
+            } catch (_) {
+              this.localGalleryImages = [];
+            }
+          } else {
             this.localGalleryImages = [];
           }
-        } else {
+        } catch (e) {
+          console.error('读取本地图库失败', e);
           this.localGalleryImages = [];
+        } finally {
+          this.galleryLoadingPromise = null;
         }
-      } catch (e) {
-        console.error('读取本地图库失败', e);
-        this.localGalleryImages = [];
-      }
+      })();
+      return this.galleryLoadingPromise;
     },
     async chooseGalleryFolder() {
       try {
         const handle = await window.showDirectoryPicker({ id: 'imasGallery', mode: 'read' });
         this.galleryDirHandle = handle;
         await this.saveGalleryDirHandle(handle);
-        await this.loadFromDirectoryHandle(handle);
+        await this.scanDirectoryHandle(handle);
       } catch (e) { /* 用户取消 */ }
     },
     async rechooseGalleryFolder() {
       await this.chooseGalleryFolder();
     },
-    async loadFromDirectoryHandle(dirHandle) {
-      // 清理旧URL
-      this.galleryObjectUrls.forEach(u => URL.revokeObjectURL(u));
-      this.galleryObjectUrls = [];
-      const images = [];
+    // 统一目录扫描入口：独立维护局部列表 + galleryScanSeq，过期扫描自行释放局部 URL 不覆盖新目录 (B-04)
+    async scanDirectoryHandle(dirHandle) {
+      const scanSeq = ++this.galleryScanSeq;
+      const localImages = [];
+      const localUrls = [];
+
+      const disposeLocalUrls = () => {
+        localUrls.forEach((u) => {
+          if (u && u !== this.localGalleryBgObjectUrl) {
+            URL.revokeObjectURL(u);
+          }
+        });
+      };
+
       try {
         for await (const [name, entry] of dirHandle.entries()) {
+          if (scanSeq !== this.galleryScanSeq || this.isUnmounted) {
+            disposeLocalUrls();
+            return;
+          }
           if (entry.kind === 'file' && /\.(png|jpe?g|gif|webp)$/i.test(name)) {
             try {
               const file = await entry.getFile();
+              if (scanSeq !== this.galleryScanSeq || this.isUnmounted) {
+                disposeLocalUrls();
+                return;
+              }
               const url = URL.createObjectURL(file);
-              this.galleryObjectUrls.push(url);
-              images.push({ id: (crypto && crypto.randomUUID) ? crypto.randomUUID() : (name + '_' + file.lastModified), name, handle: entry, url });
+              localUrls.push(url);
+              localImages.push({
+                id: (crypto && crypto.randomUUID) ? crypto.randomUUID() : (name + '_' + file.lastModified),
+                name,
+                handle: entry,
+                url
+              });
             } catch (_) {}
           }
         }
       } catch (e) {
         console.error('读取目录失败', e);
+        disposeLocalUrls();
+        return;
       }
-      this.localGalleryImages = images;
+
+      if (scanSeq !== this.galleryScanSeq || this.isUnmounted) {
+        disposeLocalUrls();
+        return;
+      }
+
+      // 最新扫描完成后原子替换，再释放旧缩略图 URL
+      const prevUrls = this.galleryObjectUrls;
+      this.galleryObjectUrls = localUrls;
+      this.localGalleryImages = localImages;
+      prevUrls.forEach((u) => {
+        if (u && u !== this.localGalleryBgObjectUrl) {
+          URL.revokeObjectURL(u);
+        }
+      });
     },
     // IndexedDB: 保存/读取目录句柄
     async openGalleryDB() {
@@ -971,6 +1100,12 @@ export default {
         req.onerror = () => reject(req.error);
       });
       return this.galleryDb;
+    },
+    closeGalleryDB() {
+      if (this.galleryDb) {
+        this.galleryDb.close();
+        this.galleryDb = null;
+      }
     },
     async saveGalleryDirHandle(handle) {
       const db = await this.openGalleryDB();
@@ -990,30 +1125,55 @@ export default {
         req.onerror = () => reject(req.error);
       });
     },
-    // 设置本地图库图片为背景图
-    setLocalGalleryBackground(img) {
-      const url = typeof img === 'string' ? img : (img && img.url);
-      if (!url) return;
+    // 设置本地图库图片为背景图：请求序号 + 先准备后提交 + 成功后回收旧资源 (B-03)
+    async setLocalGalleryBackground(img) {
+      const fallbackUrl = typeof img === 'string' ? img : (img && img.url);
+      if (!fallbackUrl) return;
+      const reqSeq = ++this.galleryBgRequestSeq;
+      let createdObjectUrl = null;
+
       try {
-        // 存储文件引用信息而不是 Blob URL
         const fileInfo = {
           fileName: img.name || 'unknown',
-          fileId: img.id || (img.name + '_' + Date.now()), // 使用文件ID而不是句柄
+          fileId: img.id || (img.name + '_' + Date.now()),
           timestamp: Date.now()
         };
-        console.log('设置本地图库背景，存储的fileInfo:', fileInfo);
+
+        let nextBgUrl = fallbackUrl;
+        if (img && img.handle && typeof img.handle.getFile === 'function') {
+          const file = await img.handle.getFile();
+          if (reqSeq !== this.galleryBgRequestSeq || this.isUnmounted) {
+            return;
+          }
+          createdObjectUrl = URL.createObjectURL(file);
+          nextBgUrl = createdObjectUrl;
+        }
+
+        if (reqSeq !== this.galleryBgRequestSeq || this.isUnmounted) {
+          if (createdObjectUrl) URL.revokeObjectURL(createdObjectUrl);
+          return;
+        }
+
+        const previousObjectUrl = this.localGalleryBgObjectUrl;
         storage.set(APP_CONFIG.STORAGE_KEYS.LOCAL_GALLERY_BG_FILE_INFO, fileInfo);
-        // 同时存储当前的 Blob URL 用于立即显示
-        storage.set(APP_CONFIG.STORAGE_KEYS.LOCAL_GALLERY_BG_URL, url);
-        this.localGalleryBgUrl = url;
+        this.localGalleryBgObjectUrl = createdObjectUrl;
+        this.localGalleryBgUrl = nextBgUrl;
+
+        if (previousObjectUrl && previousObjectUrl !== createdObjectUrl) {
+          URL.revokeObjectURL(previousObjectUrl);
+        }
         this.updateCustomBackground();
       } catch (e) {
-        console.error('设置本地图库背景失败', e);
+        if (createdObjectUrl) {
+          URL.revokeObjectURL(createdObjectUrl);
+        }
+        console.error('设置本地图库背景失败，保留原背景:', e);
       }
     },
-    // 取消使用本地图库背景
+    // 取消使用本地图库背景（同时使进行中的异步背景任务失效）
     cancelLocalGalleryBackground() {
       try {
+        this.galleryBgRequestSeq++;
         this.clearInvalidBackgroundSettings();
         this.updateCustomBackground();
       } catch (e) {
@@ -1021,70 +1181,64 @@ export default {
       }
     },
 
-    // 从存储的文件信息恢复背景图 Blob URL
+    // 按需恢复背景图文件（共用 galleryBgRequestSeq，避免覆盖手动选择，临时失败保留原配置 B-03）
     async restoreLocalGalleryBackground() {
+      const reqSeq = ++this.galleryBgRequestSeq;
+      let createdObjectUrl = null;
       try {
         const fileInfo = storage.get(APP_CONFIG.STORAGE_KEYS.LOCAL_GALLERY_BG_FILE_INFO);
-        console.log('尝试恢复本地图库背景，fileInfo:', fileInfo);
-        
-        if (!fileInfo || (!fileInfo.fileId && !fileInfo.fileName)) {
-          // 没有本地图库背景设置，直接返回成功
-          console.log('没有本地图库背景设置');
-          return Promise.resolve();
+        if (!fileInfo || !fileInfo.fileName) {
+          return;
         }
 
-        // 确保本地图库已加载
-        if (!this.localGalleryImages.length) {
-          await this.loadLocalGallery();
+        const dirHandle = this.galleryDirHandle || await this.getSavedGalleryDirHandle();
+        if (!dirHandle || reqSeq !== this.galleryBgRequestSeq || this.isUnmounted) {
+          return;
         }
 
-        // 在本地图库中查找对应的文件
-        const targetImage = this.localGalleryImages.find(img => 
-          img.id === fileInfo.fileId || img.name === fileInfo.fileName
-        );
+        const perm = await dirHandle.queryPermission?.({ mode: 'read' });
+        if ((perm && perm !== 'granted') || reqSeq !== this.galleryBgRequestSeq || this.isUnmounted) {
+          return;
+        }
+        this.galleryDirHandle = dirHandle;
 
-        if (targetImage && targetImage.url) {
-          // 重新创建 Blob URL（因为原来的可能已失效）
-          try {
-            // 如果 targetImage.url 是 Blob URL，需要重新创建
-            if (targetImage.url.startsWith('blob:')) {
-              // 从文件句柄重新创建 Blob URL
-              if (targetImage.handle) {
-                const file = await targetImage.handle.getFile();
-                const newBlobUrl = URL.createObjectURL(file);
-                
-                // 更新存储的 URL
-                storage.set(APP_CONFIG.STORAGE_KEYS.LOCAL_GALLERY_BG_URL, newBlobUrl);
-                this.localGalleryBgUrl = newBlobUrl;
-                
-                console.log('成功恢复本地图库背景图，新URL:', newBlobUrl);
-              } else {
-                throw new Error('文件句柄不可用');
-              }
-            } else {
-              // 直接使用 URL
-              storage.set(APP_CONFIG.STORAGE_KEYS.LOCAL_GALLERY_BG_URL, targetImage.url);
-              this.localGalleryBgUrl = targetImage.url;
-            }
-          } catch (error) {
-            console.warn('无法重新创建背景图 Blob URL，清除设置:', error);
-            this.clearInvalidBackgroundSettings();
-            throw error; // 重新抛出错误
-          }
-        } else {
-          console.warn('在本地图库中找不到对应的背景图文件，清除设置');
+        const fileHandle = await dirHandle.getFileHandle(fileInfo.fileName);
+        const file = await fileHandle.getFile();
+        if (reqSeq !== this.galleryBgRequestSeq || this.isUnmounted) {
+          return;
+        }
+
+        createdObjectUrl = URL.createObjectURL(file);
+        if (reqSeq !== this.galleryBgRequestSeq || this.isUnmounted) {
+          URL.revokeObjectURL(createdObjectUrl);
+          return;
+        }
+
+        const previousObjectUrl = this.localGalleryBgObjectUrl;
+        this.localGalleryBgObjectUrl = createdObjectUrl;
+        this.localGalleryBgUrl = createdObjectUrl;
+        if (previousObjectUrl && previousObjectUrl !== createdObjectUrl) {
+          URL.revokeObjectURL(previousObjectUrl);
+        }
+      } catch (error) {
+        if (createdObjectUrl) {
+          URL.revokeObjectURL(createdObjectUrl);
+        }
+        if (reqSeq !== this.galleryBgRequestSeq || this.isUnmounted) {
+          return;
+        }
+        if (error?.name === 'NotFoundError') {
+          console.warn('本地图库背景文件已不存在，清除配置');
           this.clearInvalidBackgroundSettings();
-          throw new Error('找不到对应的背景图文件');
+        } else {
+          console.warn('暂时无法读取本地图库背景文件，保留原配置:', error);
         }
-      } catch (e) {
-        console.error('恢复本地图库背景失败:', e);
-        this.clearInvalidBackgroundSettings();
-        throw e; // 重新抛出错误
       }
     },
 
-    // 清除无效的背景图设置
+    // 清除本地图库背景图设置并释放 Blob URL
     clearInvalidBackgroundSettings() {
+      this.revokeLocalGalleryBgObjectUrl();
       storage.remove(APP_CONFIG.STORAGE_KEYS.LOCAL_GALLERY_BG_URL);
       storage.remove(APP_CONFIG.STORAGE_KEYS.LOCAL_GALLERY_BG_FILE_INFO);
       this.localGalleryBgUrl = null;
@@ -1122,60 +1276,51 @@ export default {
       this.toolbarDialogVisible = true;
     },
     
-    
-    
-    // 键盘事件处理（工具栏专用）
+    // 键盘事件处理（模态弹窗 Escape 关闭）
     handleToolbarKeydown(e) {
       if (e.key === 'Escape') {
-        if (this.toolbarDialogVisible) {
-        this.closeToolbar();
+        if (this.$refs.bookmarkManager?.hasOpenAddDialog?.()) {
+          this.$refs.bookmarkManager.closeAddBookmarkDialog();
         } else if (this.bookmarkDialogVisible) {
           this.closeBookmarkDialog();
-        } else if (this.addBookmarkDialogVisible) {
-        this.closeAddBookmarkDialog();
         } else if (this.liveDialogVisible) {
           this.closeLiveDialog();
+        } else if (this.localGalleryDialogVisible) {
+          this.closeLocalGalleryDialog();
+        } else if (this.versionDialogVisible) {
+          this.closeVersionModal();
+        } else if (this.projectDialogVisible) {
+          this.closeProjectDialog();
+        } else if (this.toolbarDialogVisible) {
+          this.closeToolbar();
         }
       }
-    },
-    // 处理Live图片加载错误
-    handleLiveImageError(event) {
-      event.target.src = APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'Live.png';
-    },
-    
-    // 获取Live标签的CSS类
-    getLiveTagClass(tag) {
-      if (tag === '受付は終了しました') {
-        return 'live-tag-ended';
-      }
-      // 其他所有情况都是蓝色
-      return 'live-tag-active';
     },
 
     // 处理樱花特效显示变更
     handleSakuraChange(showSakura) {
-      this.showSakura = this.parseBooleanSetting(showSakura, APP_CONFIG.DEFAULTS.SHOW_SAKURA);
+      this.showSakura = parseBooleanSetting(showSakura, APP_CONFIG.DEFAULTS.SHOW_SAKURA);
       if (this.showSakura) {
         this.enableSakura();
-                  } else {
+      } else {
         this.disableSakura();
       }
     },
 
     enableSakura() {
       try {
-        // 先移除隐藏样式，确保可见
+        this.sakuraEnabledIntent = true;
         const hideStyle = document.getElementById('sakura-hide-style');
-        if (hideStyle) hideStyle.parentNode.removeChild(hideStyle);
-        const existing = document.getElementById('canvas_sakura');
-        if (existing) return; // 已存在
+        if (hideStyle && hideStyle.parentNode) {
+          hideStyle.parentNode.removeChild(hideStyle);
+        }
         const scriptId = 'sakura-script';
         if (!document.getElementById(scriptId)) {
           const script = document.createElement('script');
           script.id = scriptId;
           script.src = '/js/flower.js';
           script.onload = () => {
-            if (typeof window.startSakura === 'function') {
+            if (this.sakuraEnabledIntent && typeof window.startSakura === 'function') {
               window.startSakura();
             }
           };
@@ -1188,38 +1333,21 @@ export default {
 
     disableSakura() {
       try {
-        if (!document.getElementById('sakura-hide-style')) {
-          const style = document.createElement('style');
-          style.id = 'sakura-hide-style';
-          style.textContent = '#canvas_sakura{display:none!important;}';
-          document.head.appendChild(style);
+        this.sakuraEnabledIntent = false;
+        if (typeof window.stopSakura === 'function') {
+          window.stopSakura();
+        } else {
+          const canvas = document.getElementById('canvas_sakura');
+          if (canvas && canvas.parentNode) {
+            canvas.parentNode.removeChild(canvas);
+          }
         }
       } catch (e) { console.error('关闭樱花失败', e); }
     },
 
     // 获取当前企划的默认成员
     getDefaultMember() {
-      return this.currentProject === 'gakumasu' ? gakumasuDefaultMembers : shinymasuDefaultMembers;
-    },
-
-    // 切换企划
-    switchProject() {
-      const newProject = this.currentProject === 'gakumasu' ? 'shinymasu' : 'gakumasu';
-      this.currentProject = newProject;
-      storage.set(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT, newProject);
-      
-      // 更新成员和默认成员
-      const newDefaultMember = this.getDefaultMember();
-      this.selectMember = newDefaultMember;
-      storage.set(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER, newDefaultMember);
-      
-      // 更新主题样式
-      this.updateThemeStyles(newDefaultMember, this.members.find(m => m.name === newDefaultMember));
-      
-      // 强制更新组件
-      this.$forceUpdate();
-      // 切换完成后，重新拉取该企划推文
-      this.getTwitterContent();
+      return getDefaultMemberByProject(this.currentProject);
     },
 
     // 关闭企划弹窗
@@ -1228,18 +1356,26 @@ export default {
     },
     // 选择企划
     chooseProject(project) {
-      if (project === this.currentProject) {
+      const normalized = normalizeProject(project);
+      if (normalized === this.currentProject) {
         this.closeProjectDialog();
         return; // 已是当前企划，不处理
       }
-      this.currentProject = project;
-      storage.set(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT, project);
+      this.currentProject = normalized;
+      storage.set(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT, normalized);
       const newDefaultMember = this.getDefaultMember();
       this.selectMember = newDefaultMember;
       storage.set(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER, newDefaultMember);
-      this.updateThemeStyles(newDefaultMember, this.members.find(m => m.name === newDefaultMember));
+      // 立即清空旧企划推文与未读状态，防止切换加载期间残留旧企划数据 (C-05)
+      this.twitterContent = [];
+      this.filteredTwitterContent = [];
+      this.selectedFilterMember = null;
+      this.hasUnreadTweets = false;
+      notifyNewTab('PROJECT_CHANGE', {
+        currentProject: normalized,
+        memberName: newDefaultMember
+      });
       this.closeProjectDialog();
-      this.$forceUpdate();
       // 切换完成后，重新拉取该企划推文
       this.getTwitterContent();
     }
@@ -1259,70 +1395,56 @@ export default {
     // 获取推文数据
     this.getTwitterContent();
     
-    // 监听主题变更
-    this.setupThemeChangeListener();
-    // 监听设置变更
+    // 监听设置与主题变更
     this.setupSettingsChangeListener();
     // 初始化自定义背景图
     this.updateCustomBackground();
     // 根据设置启动时间更新
     if (this.showTimeDisplay) {
-    this.startTimeUpdate();
+      this.startTimeUpdate();
     }
     // 根据设置启用/禁用樱花
-    if (this.showSakura) { this.enableSakura(); } else { this.disableSakura(); }
-    // 尝试恢复已保存的本地目录句柄
-    this.getSavedGalleryDirHandle().then(async (handle) => {
-      if (handle) {
-        try {
-          const perm = await handle.queryPermission?.({ mode: 'read' });
-          if (perm !== 'granted') await handle.requestPermission?.({ mode: 'read' });
-          this.galleryDirHandle = handle;
-          await this.loadFromDirectoryHandle(handle);
-        } catch (_) {}
-      }
-    });
-    // 初始化工具箱按钮的显示状态
-    const showToolbar = this.parseBooleanSetting(
-      storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_TOOLBAR_BUTTON),
-      APP_CONFIG.DEFAULTS.SHOW_TOOLBAR_BUTTON
-    );
-    this.handleToolbarButtonChange(showToolbar);
-    // 首次渲染时加载本地图库背景并应用优先级
-    // 先尝试恢复本地图库背景图（处理 Blob URL 失效问题）
-    this.restoreLocalGalleryBackground().then(() => {
-      // 恢复成功或没有本地图库背景，更新背景
-      this.updateCustomBackground();
-    }).catch(() => {
-      // 如果恢复失败，检查是否有自定义背景图URL
-      const customBgUrl = storage.get(APP_CONFIG.STORAGE_KEYS.CUSTOM_BG_URL);
-      if (customBgUrl) {
-        this.customBgUrl = customBgUrl;
-      }
+    if (this.showSakura) {
+      this.enableSakura();
+    } else {
+      this.disableSakura();
+    }
+    // 按需恢复本地图库背景（不主动全量扫描目录）
+    this.restoreLocalGalleryBackground().finally(() => {
       this.updateCustomBackground();
     });
-
   },
   
   beforeUnmount() {
+    this.isUnmounted = true;
+    this.galleryBgRequestSeq++;
+    this.galleryScanSeq++;
     // 清理事件监听器
     window.removeEventListener("keydown", this.keyDown);
     window.removeEventListener("keydown", this.handleToolbarKeydown);
     document.removeEventListener("click", this.handleDocumentClick);
     if (this.localStorageListener) {
       window.removeEventListener('storage', this.localStorageListener);
+      this.localStorageListener = null;
     }
-    if (this.settingsListener) {
-      window.removeEventListener('storage', this.settingsListener);
+    if (this.chromeMessageListener && typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
+      chrome.runtime.onMessage.removeListener(this.chromeMessageListener);
+      this.chromeMessageListener = null;
     }
-    // 清理防抖定时器
-    if (this.urlInputTimer) {
-      clearTimeout(this.urlInputTimer);
+    if (this.chromeStorageListener && typeof chrome !== 'undefined' && chrome?.storage?.onChanged) {
+      chrome.storage.onChanged.removeListener(this.chromeStorageListener);
+      this.chromeStorageListener = null;
     }
+    // 取消未完成的网络请求
+    this.abortPendingTwitterRequest();
     // 停止时间更新
     this.stopTimeUpdate();
-    // 关闭樱花
+    // 停止樱花动画并释放资源
     this.disableSakura();
+    // 释放所有本地图库 Blob URL 并关闭 IndexedDB
+    this.revokeGalleryThumbnailUrls();
+    this.revokeLocalGalleryBgObjectUrl();
+    this.closeGalleryDB();
   },
   computed: {
     IMAGE_URL() {
@@ -1391,8 +1513,8 @@ export default {
     
     // 导航栏样式
     menuStyle() {
-      // 如果有自定义背景图，使用增强的玻璃透视效果
-      if (this.customBgUrl) {
+      // 如果有自定义背景图或本地图库背景，使用增强的玻璃透视效果
+      if (this.localGalleryBgUrl || this.customBgUrl) {
         return {
           background: 'rgba(255, 255, 255, 0.08)',
           backdropFilter: 'blur(25px) saturate(1.8)',
@@ -1440,52 +1562,28 @@ export default {
       };
     },
     
-    // 工具栏背景样式
+    // 弹窗共用角色立绘背景样式
+    memberModalBackgroundStyle() {
+      if (!this.members || this.members.length === 0 || this.selectMemberThemeIndex === -1) {
+        return {};
+      }
+      const member = this.members[this.selectMemberThemeIndex];
+      const bgImage = `/${this.IMAGE_URL}${member.name}.png`;
+      return {
+        backgroundImage: `url('${bgImage}')`,
+        backgroundSize: 'cover',
+        backgroundPosition: 'center',
+        backgroundRepeat: 'no-repeat'
+      };
+    },
     toolbarBackgroundStyle() {
-      if (!this.members || this.members.length === 0 || this.selectMemberThemeIndex === -1) {
-        return {};
-      }
-      const member = this.members[this.selectMemberThemeIndex];
-      const bgImage = `/${this.IMAGE_URL}${member.name}.png`;
-      
-      return {
-        backgroundImage: `url('${bgImage}')`,
-        backgroundSize: 'cover',
-        backgroundPosition: 'center',
-        backgroundRepeat: 'no-repeat'
-      };
+      return this.memberModalBackgroundStyle;
     },
-    
-    // 书签背景样式
     bookmarkBackgroundStyle() {
-      if (!this.members || this.members.length === 0 || this.selectMemberThemeIndex === -1) {
-        return {};
-      }
-      const member = this.members[this.selectMemberThemeIndex];
-      const bgImage = `/${this.IMAGE_URL}${member.name}.png`;
-      
-      return {
-        backgroundImage: `url('${bgImage}')`,
-        backgroundSize: 'cover',
-        backgroundPosition: 'center',
-        backgroundRepeat: 'no-repeat'
-      };
+      return this.memberModalBackgroundStyle;
     },
-    
-    // Live背景样式
     liveBackgroundStyle() {
-      if (!this.members || this.members.length === 0 || this.selectMemberThemeIndex === -1) {
-        return {};
-      }
-      const member = this.members[this.selectMemberThemeIndex];
-      const bgImage = `/${this.IMAGE_URL}${member.name}.png`;
-      
-      return {
-        backgroundImage: `url('${bgImage}')`,
-        backgroundSize: 'cover',
-        backgroundPosition: 'center',
-        backgroundRepeat: 'no-repeat'
-      };
+      return this.memberModalBackgroundStyle;
     },
     
   }
