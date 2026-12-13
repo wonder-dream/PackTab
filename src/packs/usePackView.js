@@ -1,6 +1,6 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import { AssetUrlPool } from '../framework/index';
-import { getAppPackRegistry } from './builtinPacks';
+import { DEFAULT_BACKDROP_STYLE, getAppPackRegistry } from './builtinPacks';
 import { APP_CONFIG } from '../utils/appConfig.js';
 import { asMember, normalizeProject, storage } from '../utils/util.js';
 
@@ -12,8 +12,9 @@ export function usePackView({ includeLogos = false } = {}) {
   const allPacks = shallowRef(registry.getAllPacks());
   const currentProject = ref();
   const selectedMember = ref();
+  const hasPacks = computed(() => allPacks.value.length > 0);
   const currentPack = computed(() => allPacks.value.find(pack => pack.id === currentProject.value));
-  const currentTheme = computed(() => currentPack.value?.themes.find(t => t.id === selectedMember.value));
+  const currentTheme = computed(() => currentPack.value?.themes?.find(t => t.id === selectedMember.value));
   const members = computed(() => currentPack.value?.themes.map(theme => ({
     ...asMember(theme), avatar: theme.avatar
   })) ?? []);
@@ -33,17 +34,31 @@ export function usePackView({ includeLogos = false } = {}) {
     if (!asset) return undefined;
     if (asset.type === 'idb') return urls.get(asset.key);
     const url = pool.resolveSync(asset);
-    return asset.type === 'builtin' ? '/' + url.replace(/^\/+/, '') : url;
+    if (asset.type === 'builtin') {
+      const path = String(url || '').replace(/^\/+/, '');
+      return path ? '/' + path : '';
+    }
+    return url;
   }
   const wallpaper = computed(() => assetUrl(currentTheme.value?.wallpaper));
   const wallpaperStyle = computed(() => wallpaper.value ? `url(${JSON.stringify(wallpaper.value)})` : 'none');
+  // 零资源包（或当前包无壁纸）时回退到框架默认背景，页面永远有可用的背景样式。
+  const backdropStyle = computed(() => {
+    if (!currentPack.value || !wallpaper.value) return DEFAULT_BACKDROP_STYLE;
+    return {
+      backgroundImage: wallpaperStyle.value,
+      backgroundSize: 'cover',
+      backgroundPosition: 'center',
+      backgroundRepeat: 'no-repeat'
+    };
+  });
 
   let activeKeys = new Set();
   let disposed = false;
   watch([allPacks, currentPack, currentTheme], ([packs, pack, theme]) => {
-    const assets = [pack?.assets.logo, pack?.assets.title, theme?.wallpaper,
-      ...(pack?.themes.map(t => t.avatar) ?? [])];
-    if (includeLogos) assets.push(...packs.map(p => p.assets.logo));
+    const assets = [pack?.assets?.logo, pack?.assets?.title, theme?.wallpaper,
+      ...(pack?.themes?.map(t => t.avatar) ?? [])];
+    if (includeLogos) assets.push(...packs.map(p => p.assets?.logo));
     const next = new Set(assets.filter(a => a?.type === 'idb').map(a => a.key));
     for (const key of activeKeys) {
       if (!next.has(key)) {
@@ -136,5 +151,8 @@ export function usePackView({ includeLogos = false } = {}) {
     unsubscribe?.();
     pool.releaseAll();
   });
-  return { allPacks, currentPack, currentProject, selectedMember, currentTheme, members, assetUrl, wallpaperStyle };
+  return {
+    allPacks, hasPacks, currentPack, currentProject, selectedMember, currentTheme, members,
+    assetUrl, wallpaperStyle, backdropStyle
+  };
 }

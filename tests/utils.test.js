@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { APP_CONFIG } from '../src/utils/appConfig.js';
 import {
   storage,
@@ -8,10 +8,13 @@ import {
   getMemberByTwitter,
   getMemberDisplayName,
   getDefaultMemberByProject,
+  getProjectMembers,
+  normalizeProject,
   parseBooleanSetting,
   hexToRgb,
   notifyNewTab
 } from '../src/utils/util.js';
+import { getAppPackRegistry } from '../src/packs/builtinPacks';
 
 describe('storage & reset whitelist (P0)', () => {
   beforeEach(() => {
@@ -85,21 +88,83 @@ describe('getImageUrl Nitter mapping (P1)', () => {
   });
 });
 
-describe('dual-project member lookup (P1)', () => {
-  it('resolves both gakumasu and shinymasu members accurately', () => {
-    expect(getDefaultMemberByProject('gakumasu')).toBe('TsukimuraTemari');
-    expect(getDefaultMemberByProject('shinymasu')).toBe('AsakuraTooru');
+const makeTheme = (id, displayName, color, feedKey) => ({
+  id,
+  displayName,
+  color,
+  avatar: { type: 'builtin', path: `themes/${id}/avatar.png` },
+  wallpaper: { type: 'builtin', path: `themes/${id}/wallpaper.png` },
+  link: `https://x.com/${feedKey}`,
+  feedKey
+});
 
-    const saki = getMemberByName('HanamiSaki', 'gakumasu');
-    expect(saki?.memberName).toBeTruthy();
+const makePack = (id, defaultThemeId, themes) => ({
+  schemaVersion: 1,
+  id,
+  source: 'builtin',
+  name: `${id} pack`,
+  shortName: id,
+  version: '1.0.0',
+  assets: {
+    logo: { type: 'builtin', path: 'assets/logo.png' },
+    title: { type: 'builtin', path: 'assets/title.png' }
+  },
+  defaultThemeId,
+  themes,
+  capabilities: {
+    feeds: { enabled: true, officialLink: 'https://x.com/official', endpoint: '/api/feed' },
+    events: { enabled: true, endpoint: '/api/events' },
+    effects: { defaultEffect: 'none' }
+  }
+});
 
-    const tooru = getMemberByName('AsakuraTooru', 'shinymasu');
-    expect(tooru?.memberName).toBeTruthy();
-    expect(getMemberDisplayName('AsakuraTooru', 'shinymasu')).toBe(tooru.memberName);
-    expect(getMemberDisplayName('AsakuraTooru')).toBe(tooru.memberName);
+const TEST_PACKS = [
+  makePack('alpha', 'a-default', [
+    makeTheme('a-default', 'Alpha Default', '#112233', 'alpha_default'),
+    makeTheme('a-second', 'Alpha Second', '#445566', 'alpha_second')
+  ]),
+  makePack('beta', 'b-default', [
+    makeTheme('b-default', 'Beta Default', '#778899', 'beta_default')
+  ])
+];
 
-    const byTwitter = getMemberByTwitter(tooru.twitter, 'shinymasu');
-    expect(byTwitter?.name).toBe('AsakuraTooru');
+describe('member lookup with installed packs (P1)', () => {
+  beforeEach(() => {
+    getAppPackRegistry().registerBuiltinPacks(TEST_PACKS);
+  });
+
+  afterEach(() => {
+    getAppPackRegistry().registerBuiltinPacks([]);
+  });
+
+  it('resolves members across multiple installed projects', () => {
+    expect(getDefaultMemberByProject('alpha')).toBe('a-default');
+    expect(getDefaultMemberByProject('beta')).toBe('b-default');
+
+    const second = getMemberByName('a-second', 'alpha');
+    expect(second?.memberName).toBe('Alpha Second');
+
+    expect(getMemberDisplayName('b-default', 'beta')).toBe('Beta Default');
+    // 未指定企划时跨企划兜底
+    expect(getMemberDisplayName('b-default')).toBe('Beta Default');
+
+    const byTwitter = getMemberByTwitter('beta_default', 'beta');
+    expect(byTwitter?.name).toBe('b-default');
+  });
+});
+
+describe('packless core', () => {
+  beforeEach(() => {
+    getAppPackRegistry().registerBuiltinPacks([]);
+  });
+
+  it('degrades safely with no installed packs', () => {
+    expect(normalizeProject('missing')).toBe('');
+    expect(getProjectMembers('missing')).toEqual([]);
+    expect(getDefaultMemberByProject('missing')).toBeUndefined();
+    expect(getMemberByName('missing')).toBeUndefined();
+    expect(getMemberByTwitter('missing')).toBeUndefined();
+    expect(getMemberDisplayName('missing')).toBe('missing');
   });
 });
 

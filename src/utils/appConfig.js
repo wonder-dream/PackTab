@@ -56,7 +56,7 @@ export const APP_CONFIG = {
     SHOW_BOTTOM_BOOKMARK_BAR: true,
     SHOW_TOOLBAR_BUTTON: true,
     SHOW_SAKURA: true,
-    CURRENT_PROJECT: 'gakumasu'
+    CURRENT_PROJECT: ''
   }
 };
 /*************************************搜索引擎配置******************************************/

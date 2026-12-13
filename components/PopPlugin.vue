@@ -4,25 +4,26 @@
 
     <!-- 主要内容区域 -->
     <div class="content">
-      <!-- 当前主题预览 -->
-      <div class="current-theme-section">
-        <div class="theme-preview" :style="themePreviewStyle">
-          <div class="theme-overlay">
-            <div class="content-wrapper">
-              <img 
-                :src="assetUrl(currentTheme?.avatar)" 
-                class="theme-avatar"
-                style="width: 50px; height: 50px; border-radius: 50%;"
-                draggable="false"
-              />
-              <h3 class="theme-name">{{ currentTheme?.displayName }}</h3>
+      <template v-if="allPacks.length">
+        <!-- 当前主题预览 -->
+        <div class="current-theme-section">
+          <div class="theme-preview" :style="themePreviewStyle">
+            <div class="theme-overlay">
+              <div class="content-wrapper">
+                <img 
+                  :src="assetUrl(currentTheme?.avatar)" 
+                  class="theme-avatar"
+                  style="width: 50px; height: 50px; border-radius: 50%;"
+                  draggable="false"
+                />
+                <h3 class="theme-name">{{ currentTheme?.displayName }}</h3>
+              </div>
             </div>
           </div>
         </div>
-      </div>
 
-      <!-- 成员主题选择器 -->
-      <div class="member-selector">
+        <!-- 成员主题选择器 -->
+        <div class="member-selector">
         <div class="member-grid">
            <div
              v-for="member in members"
@@ -44,6 +45,15 @@
              </div>
            </div>
          </div>
+      </div>
+      </template>
+      <div v-else class="pack-empty">
+        <div class="pack-empty-card">
+          <div class="pack-empty-icon">📦</div>
+          <h3 class="pack-empty-title">尚未安装资源包</h3>
+          <p class="pack-empty-hint">导入本地 .zip 资源包，或在设置页订阅远程资源包源。</p>
+          <el-button type="primary" plain size="small" @click="goToSettings">打开插件设置</el-button>
+        </div>
       </div>
 
       <!-- 功能按钮区域 -->
@@ -145,12 +155,7 @@ export default {
     },
     
     containerStyle() {
-      return {
-        backgroundImage: this.wallpaperStyle,
-        backgroundSize: 'cover',
-        backgroundPosition: 'center',
-        backgroundRepeat: 'no-repeat'
-      };
+      return { ...this.backdropStyle };
     },
     
     
@@ -199,6 +204,22 @@ export default {
 
 /* 内容区域 */
 .content { flex: 1; padding: 20px; display: flex; flex-direction: column; gap: 16px; overflow: visible; }
+
+/* 零资源包提示卡片 */
+.pack-empty { display: flex; align-items: center; justify-content: center; padding: 12px 0; }
+.pack-empty-card {
+  width: 100%;
+  padding: 24px 18px;
+  border-radius: 14px;
+  text-align: center;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15);
+}
+.pack-empty-icon { font-size: 34px; line-height: 1; margin-bottom: 10px; opacity: 0.85; }
+.pack-empty-title { margin: 0; font-size: 16px; font-weight: 600; color: #fff; }
+.pack-empty-hint { margin: 8px 0 14px; font-size: 12px; line-height: 1.6; color: rgba(255, 255, 255, 0.75); }
 
 /* 当前主题预览区域 */
 .current-theme-section {

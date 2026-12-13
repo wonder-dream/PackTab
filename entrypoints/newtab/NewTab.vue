@@ -1,9 +1,9 @@
 <template>
   <div class="mainStyle" :style="mainStyle">
     <!-- 顶部导航栏（左Logo/右按钮固定，中间可滚动） -->
-    <el-menu mode="horizontal" :style="menuStyle" :ellipsis="false">
+    <el-menu v-if="currentPack" mode="horizontal" :style="menuStyle" :ellipsis="false">
       <!-- 官方Logo（固定） -->
-      <el-menu-item index="logo" @click="openMemberLink(0)">
+      <el-menu-item v-if="currentPack?.assets?.title" index="logo" @click="openMemberLink(0)">
         <img
             style="max-height: 100%; height: auto; width: auto;"
             :src="assetUrl(currentPack?.assets.title)"
@@ -233,13 +233,17 @@
             <img :src="APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'back.png'" alt="返回" class="back-icon" draggable="false" />
           </button>
                   </div>
-        <div class="project-grid">
+        <div v-if="allPacks.length" class="project-grid">
           <div v-for="pack in allPacks" :key="pack.id" class="project-item"
                :class="{ active: currentProject === pack.id }" @click="chooseProject(pack.id)">
             <img :src="assetUrl(pack.assets.logo)" :alt="pack.shortName || pack.name" class="project-logo" draggable="false" />
             <span class="project-name">{{ pack.shortName || pack.name }}</span>
           </div>
         </div>
+        <el-empty v-else class="project-empty" description="暂未安装任何资源包，请前往设置" :image-size="80">
+          <p class="project-empty-hint">导入本地 .zip 资源包，或订阅远程资源包源后再切换企划。</p>
+          <el-button type="primary" plain @click="openOptionsPage">打开设置页</el-button>
+        </el-empty>
       </div>
     </div>
             
@@ -727,7 +731,7 @@ export default {
       // 两个 Chrome 通道的通知可能晚于下一次本地切换。
       const saved = storage.getString(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT);
       if (saved && project !== saved) return;
-      this.currentProject = project || APP_CONFIG.DEFAULTS.CURRENT_PROJECT;
+      this.currentProject = normalizeProject(project || APP_CONFIG.DEFAULTS.CURRENT_PROJECT);
       const selected = storage.getString(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER) ?? memberName;
       this.selectMember = this.members.some(m => m.name === selected) ? selected : this.currentPack?.defaultThemeId;
     },
@@ -1318,6 +1322,14 @@ export default {
     closeProjectDialog() {
       this.projectDialogVisible = false;
     },
+    // 零资源包时从切换企划弹窗直达设置页
+    openOptionsPage() {
+      const url = (typeof chrome !== 'undefined' && chrome?.runtime?.getURL)
+        ? chrome.runtime.getURL('options.html')
+        : 'options.html';
+      window.open(url, '_blank', 'noopener,noreferrer');
+      this.closeProjectDialog();
+    },
     // 选择企划
     chooseProject(project) {
       const normalized = normalizeProject(project);
@@ -1417,22 +1429,8 @@ export default {
     
     // 主容器样式
     mainStyle() {
-      if (!this.members || this.members.length === 0) {
-        return {
-          backgroundImage: 'none',
-          backgroundSize: 'cover',
-          backgroundRepeat: 'no-repeat',
-          height: '100vh',
-          width: '100vw',
-          margin: 0,
-          padding: 0,
-        };
-      }
-      
       return {
-        backgroundImage: this.wallpaperStyle,
-        backgroundSize: 'cover',
-        backgroundRepeat: 'no-repeat',
+        ...this.backdropStyle,
         height: '100vh',
         width: '100vw',
         margin: 0,
@@ -1442,6 +1440,15 @@ export default {
     
     // 导航栏样式
     menuStyle() {
+      // 零资源包时不渲染导航栏，保持页面干净通透。
+      if (!this.currentPack) {
+        return {
+          background: 'transparent',
+          borderBottom: 'none',
+          boxShadow: 'none'
+        };
+      }
+
       // 如果有自定义背景图或本地图库背景，使用增强的玻璃透视效果
       if (this.localGalleryBgUrl || this.customBgUrl) {
         return {
@@ -1523,6 +1530,10 @@ export default {
 .nav-scroll { flex: 1 1 auto; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .nav-scroll::-webkit-scrollbar { display: none; }
 .nav-members { display: inline-flex; align-items: center; }
+
+/* 零资源包时切换企划弹窗的友好提示 */
+.project-empty { padding: 12px 0 20px; }
+.project-empty-hint { margin: 8px 0 0; font-size: 13px; color: rgba(255, 255, 255, 0.75); text-align: center; }
 
 /* 恢复为默认导航样式，无额外自定义容器 */
 

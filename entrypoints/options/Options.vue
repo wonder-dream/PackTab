@@ -4,6 +4,7 @@
     <div class="header" :style="headerStyle">
       <div class="logo-section">
         <img 
+          v-if="currentPack?.assets?.logo"
           :src="assetUrl(currentPack?.assets.logo)"
           :alt="APP_NAME" 
           class="logo"
@@ -25,7 +26,7 @@
         </template>
         
         <!-- 当前主题预览 -->
-        <div class="current-theme-section">
+        <div v-if="allPacks.length" class="current-theme-section">
           <div class="theme-preview" :style="themePreviewStyle">
             <div class="theme-overlay">
               <div class="content-wrapper">
@@ -39,9 +40,16 @@
             </div>
           </div>
         </div>
+        <div v-else class="current-theme-section">
+          <div class="theme-empty-card">
+            <div class="theme-empty-icon">🎨</div>
+            <h4 class="theme-empty-title">当前未安装资源包</h4>
+            <p class="theme-empty-hint">可在下方「资源包工作台」新建、导入 .zip 或订阅远程源。</p>
+          </div>
+        </div>
 
         <!-- 成员主题选择器 -->
-        <div class="member-selector">
+        <div v-if="members.length" class="member-selector">
           <div class="member-grid">
             <div
               v-for="member in members"
@@ -210,7 +218,8 @@ import {
   parseBooleanSetting,
   hexToRgb,
   toRgba,
-  getDefaultMemberByProject
+  getDefaultMemberByProject,
+  normalizeProject
 } from '/src/utils/util.js'
 import { Plus} from '@element-plus/icons-vue'
 import PackStudio from '/components/PackStudio.vue'
@@ -331,9 +340,9 @@ export default {
     // 保存设置
     saveSettings() {
       try {
-        // 验证设置有效性
+        // 验证设置有效性（零资源包时跳过成员校验，仍允许保存通用设置）
         const member = this.members.find(m => m.name === this.selectedMember);
-        if (!member) {
+        if (this.members.length > 0 && !member) {
           this.$message.error('无效的成员选择');
           return;
         }
@@ -383,7 +392,7 @@ export default {
         type: 'warning'
       }).then(() => {
         try {
-          this.selectedMember = this.getDefaultMember();
+          this.selectedMember = this.getDefaultMember() ?? '';
           this.defaultSearchEngine = APP_CONFIG.DEFAULTS.SEARCH_ENGINE;
           this.customBgUrl = null;
           this.showTimeDisplay = APP_CONFIG.DEFAULTS.SHOW_TIME_DISPLAY;
@@ -425,7 +434,7 @@ export default {
 
     // 被动同步外部企划/成员变化（不回写存储）
     syncExternalProjectAndMember(project, memberName) {
-      this.currentProject = project || APP_CONFIG.DEFAULTS.CURRENT_PROJECT;
+      this.currentProject = normalizeProject(project || APP_CONFIG.DEFAULTS.CURRENT_PROJECT);
       this.selectedMember = this.members.some(m => m.name === memberName)
         ? memberName : this.currentPack?.defaultThemeId;
     },
@@ -438,7 +447,7 @@ export default {
     // 获取成员显示名称
     getMemberDisplayName(memberName) {
       const member = this.members.find(m => m.name === memberName);
-      return member ? member.memberName : memberName;
+      return member ? member.memberName : (memberName || '未选择资源包');
     },
     
     // 获取成员项样式
@@ -636,7 +645,7 @@ export default {
     },
     // 应用名称（从新配置）
     APP_NAME() {
-      return this.currentPack?.name ?? '';
+      return this.currentPack?.name ?? 'PackTab';
     },
     
     // 搜索引擎列表
@@ -661,14 +670,9 @@ export default {
       };
     },
     
-    // 容器背景样式
+    // 容器背景样式（零资源包时自动使用框架默认背景）
     containerStyle() {
-      return {
-        backgroundImage: this.wallpaperStyle,
-        backgroundSize: 'cover',
-        backgroundPosition: 'center',
-        backgroundRepeat: 'no-repeat'
-      };
+      return { ...this.backdropStyle };
     },
     
     // 头部样式
@@ -776,6 +780,36 @@ export default {
 /* 当前主题预览区域 */
 .current-theme-section {
   margin-bottom: 24px;
+}
+
+.theme-empty-card {
+  padding: 24px;
+  border-radius: 12px;
+  text-align: center;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px dashed rgba(255, 255, 255, 0.25);
+  backdrop-filter: blur(10px);
+}
+
+.theme-empty-icon {
+  font-size: 34px;
+  line-height: 1;
+  margin-bottom: 10px;
+  opacity: 0.85;
+}
+
+.theme-empty-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.theme-empty-hint {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.75);
+  text-align: center;
 }
 
 .current-theme-section h3 {

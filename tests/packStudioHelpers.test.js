@@ -12,6 +12,7 @@ import {
   resetMemoryAssetStoreForTest,
   resetMemoryPackStoreForTest,
 } from '../src/framework/index';
+import { BUILTIN_PACKS, getAppPackRegistry } from '../src/packs/builtinPacks';
 
 const builtinAsset = (path = 'assets/logo.png') => ({ type: 'builtin', path });
 
@@ -43,6 +44,22 @@ function makePack(overrides = {}) {
     ...overrides,
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* packless core                                                       */
+/* ------------------------------------------------------------------ */
+
+describe('packless core', () => {
+  it('ships no builtin packs and the registry degrades safely', () => {
+    expect(BUILTIN_PACKS).toEqual([]);
+
+    const registry = getAppPackRegistry();
+    expect(registry.getAllPacks()).toEqual([]);
+    expect(registry.getDefaultPack()).toBeUndefined();
+    expect(registry.getTheme('missing', 'missing')).toBeUndefined();
+    expect(registry.getDefaultTheme('missing')).toBeUndefined();
+  });
+});
 
 /* ------------------------------------------------------------------ */
 /* formatBytes                                                         */

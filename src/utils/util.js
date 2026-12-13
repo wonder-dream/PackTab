@@ -5,14 +5,19 @@ import { getAppPackRegistry } from '../packs/builtinPacks';
 
 export function normalizeProject(project) {
   const registry = getAppPackRegistry();
-  return (registry.getPackById(project) ?? registry.getDefaultPack())?.id ?? APP_CONFIG.DEFAULTS.CURRENT_PROJECT;
+  return (registry.getPackById(project) ?? registry.getDefaultPack())?.id
+    ?? APP_CONFIG.DEFAULTS.CURRENT_PROJECT
+    ?? '';
 }
 
 export function asMember(theme) {
+  if (!theme) {
+    return { name: '', memberName: '', color: '', link: '', twitter: '' };
+  }
   return {
-    name: theme.id,
-    memberName: theme.displayName,
-    color: theme.color.replace(/^#/, ''),
+    name: theme.id ?? '',
+    memberName: theme.displayName ?? theme.id ?? '',
+    color: String(theme.color ?? '').replace(/^#/, ''),
     link: theme.link ?? '',
     twitter: theme.feedKey ?? ''
   };
@@ -20,7 +25,7 @@ export function asMember(theme) {
 
 export function getProjectMembers(project) {
   const pack = getAppPackRegistry().getPackById(normalizeProject(project));
-  return pack?.themes.map(asMember) ?? [];
+  return pack?.themes?.map(asMember) ?? [];
 }
 
 export function getDefaultMemberByProject(project) {

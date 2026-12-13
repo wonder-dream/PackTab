@@ -26,11 +26,12 @@
         <div class="pack-head">
           <div class="pack-logo-wrap">
             <img
-              v-if="assetUrl(pack.assets.logo)"
+              v-if="isImageVisible(assetUrl(pack.assets.logo))"
               :src="assetUrl(pack.assets.logo)"
               class="pack-logo"
               alt=""
               draggable="false"
+              @error="markImageBroken(assetUrl(pack.assets.logo))"
             />
             <span v-else class="pack-logo-fallback">{{ pack.shortName?.slice(0, 2) || '包' }}</span>
           </div>
@@ -54,7 +55,13 @@
             class="theme-chip"
             :title="theme.displayName"
           >
-            <img v-if="assetUrl(theme.avatar)" :src="assetUrl(theme.avatar)" alt="" draggable="false" />
+            <img
+              v-if="isImageVisible(assetUrl(theme.avatar))"
+              :src="assetUrl(theme.avatar)"
+              alt=""
+              draggable="false"
+              @error="markImageBroken(assetUrl(theme.avatar))"
+            />
             <span v-else class="theme-chip-fallback" :style="{ background: theme.color || '#667eea' }"></span>
           </div>
           <span v-if="(pack.themes?.length || 0) > 8" class="theme-more">+{{ pack.themes.length - 8 }}</span>
@@ -169,7 +176,12 @@
             <div class="asset-field">
               <span class="asset-label">Logo</span>
               <div class="asset-preview logo">
-                <img v-if="assetUrl(draft.assets.logo)" :src="assetUrl(draft.assets.logo)" alt="" />
+                <img
+                  v-if="isImageVisible(assetUrl(draft.assets.logo))"
+                  :src="assetUrl(draft.assets.logo)"
+                  alt=""
+                  @error="markImageBroken(assetUrl(draft.assets.logo))"
+                />
                 <span v-else class="asset-placeholder">无</span>
               </div>
               <el-button size="small" :disabled="uploading" @click="pickImage('logo')">上传 Logo</el-button>
@@ -177,7 +189,12 @@
             <div class="asset-field">
               <span class="asset-label">标题图</span>
               <div class="asset-preview title">
-                <img v-if="assetUrl(draft.assets.title)" :src="assetUrl(draft.assets.title)" alt="" />
+                <img
+                  v-if="isImageVisible(assetUrl(draft.assets.title))"
+                  :src="assetUrl(draft.assets.title)"
+                  alt=""
+                  @error="markImageBroken(assetUrl(draft.assets.title))"
+                />
                 <span v-else class="asset-placeholder">无</span>
               </div>
               <el-button size="small" :disabled="uploading" @click="pickImage('title')">上传标题图</el-button>
@@ -268,7 +285,12 @@
                 <div class="asset-field">
                   <span class="asset-label">头像</span>
                   <div class="asset-preview avatar">
-                    <img v-if="assetUrl(theme.avatar)" :src="assetUrl(theme.avatar)" alt="" />
+                    <img
+                      v-if="isImageVisible(assetUrl(theme.avatar))"
+                      :src="assetUrl(theme.avatar)"
+                      alt=""
+                      @error="markImageBroken(assetUrl(theme.avatar))"
+                    />
                     <span v-else class="asset-placeholder">无</span>
                   </div>
                   <el-button size="small" :disabled="uploading" @click="pickImage('avatar', theme)">
@@ -278,7 +300,12 @@
                 <div class="asset-field">
                   <span class="asset-label">壁纸</span>
                   <div class="asset-preview wallpaper">
-                    <img v-if="assetUrl(theme.wallpaper)" :src="assetUrl(theme.wallpaper)" alt="" />
+                    <img
+                      v-if="isImageVisible(assetUrl(theme.wallpaper))"
+                      :src="assetUrl(theme.wallpaper)"
+                      alt=""
+                      @error="markImageBroken(assetUrl(theme.wallpaper))"
+                    />
                     <span v-else class="asset-placeholder">无</span>
                   </div>
                   <el-button size="small" :disabled="uploading" @click="pickImage('wallpaper', theme)">
@@ -347,6 +374,7 @@ export default {
       currentProject: '',
       storageUsageBytes: 0,
       urls: {},
+      brokenImageUrls: {},
       resolvedKeys: [],
       dialogVisible: false,
       isNewPack: false,
@@ -508,6 +536,7 @@ export default {
     },
 
     async refreshPacks() {
+      this.brokenImageUrls = {};
       this.packs = this.registry.getAllPacks();
       this.currentProject = storage.getString(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT)
         || APP_CONFIG.DEFAULTS.CURRENT_PROJECT;
@@ -526,9 +555,22 @@ export default {
 
     assetUrl(asset) {
       if (!asset) return '';
-      if (asset.type === 'builtin') return '/' + String(asset.path || '').replace(/^\/+/, '');
+      if (asset.type === 'builtin') {
+        const path = String(asset.path || '').replace(/^\/+/, '');
+        return path ? '/' + path : '';
+      }
       if (asset.type === 'url') return asset.url;
       return this.urls[asset.key] || '';
+    },
+
+    // 图片加载失败后隐藏，回退到文字/色块占位，避免破图。
+    isImageVisible(url) {
+      return Boolean(url) && !this.brokenImageUrls[url];
+    },
+
+    markImageBroken(url) {
+      if (!url) return;
+      this.brokenImageUrls[url] = true;
     },
 
     async resolveKey(key) {

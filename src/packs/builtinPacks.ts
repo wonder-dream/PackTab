@@ -1,69 +1,21 @@
 import { PackRegistry } from '../framework/index';
-import type { AssetRef, PackManifest, ThemeItem } from '../framework/index';
+import type { PackManifest } from '../framework/index';
 
-// @ts-ignore -- plain JS config module
-import * as gakumasuConfig from '../utils/gakumasuConfig.js';
-// @ts-ignore -- plain JS config module
-import * as shinymasuConfig from '../utils/shinymasuConfig.js';
-// @ts-ignore -- plain JS config module
-import { APP_CONFIG } from '../utils/appConfig.js';
+/**
+ * Packless core：默认不内置任何资源包。
+ * 所有内容通过导入/新建资源包安装，框架本身保持 IP 无关。
+ */
+export const BUILTIN_PACKS: PackManifest[] = [];
 
-interface LegacyProjectConfig {
-  members: {
-    memberName: string;
-    name: string;
-    color: string;
-    link: string;
-    twitter: string;
-  }[];
-  DEFAULT_MEMBERS: string;
-  IMAGE_URL: string;
-  HEAD_IMAGE_PREFIX: string;
-  APP_NAME: string;
-  LOGO: string;
-  TITLE: string;
-  OFFICE_TWITTER: string;
-}
-
-function createPack(config: LegacyProjectConfig, id: string): PackManifest {
-  const asset = (file: string): AssetRef => ({ type: 'builtin', path: config.IMAGE_URL + file });
-  const themes = config.members.map((member): ThemeItem => ({
-    id: member.name,
-    displayName: member.memberName,
-    color: `#${member.color.toLowerCase()}`,
-    avatar: asset(`${config.HEAD_IMAGE_PREFIX}${member.name}.png`),
-    wallpaper: asset(`${member.name}.png`),
-    link: member.link,
-    feedKey: member.twitter,
-  }));
-
-  return {
-    schemaVersion: 1,
-    id,
-    source: 'builtin',
-    name: config.APP_NAME,
-    shortName: config.APP_NAME,
-    version: APP_CONFIG.VERSION,
-    assets: { logo: asset(config.LOGO), title: asset(config.TITLE) },
-    defaultThemeId: config.DEFAULT_MEMBERS,
-    themes,
-    capabilities: {
-      feeds: {
-        enabled: true,
-        officialLink: config.OFFICE_TWITTER,
-        endpoint: APP_CONFIG.TWITTER_API_ENDPOINT,
-      },
-      events: { enabled: true, endpoint: APP_CONFIG.ASOBI_TICKET_BOOTS },
-      effects: { defaultEffect: APP_CONFIG.DEFAULTS.SHOW_SAKURA ? 'sakura' : 'none' },
-    },
-  } satisfies PackManifest;
-}
-
-const currentProject: string = APP_CONFIG.DEFAULTS.CURRENT_PROJECT;
-export const BUILTIN_PACKS: PackManifest[] = [
-  createPack(gakumasuConfig, 'gakumasu'),
-  createPack(shinymasuConfig, 'shinymasu'),
-].sort((a, b) => Number(b.id === currentProject) - Number(a.id === currentProject));
+/**
+ * 未安装任何资源包时的极简默认背景。
+ * 保持优雅、低干扰，同时保证 NewTab / Options / Popup 始终有可用背景。
+ */
+export const DEFAULT_BACKDROP_STYLE = {
+  background: 'radial-gradient(circle at 20% 20%, #243b55 0%, #141e30 55%, #0b0f19 100%)',
+  backgroundSize: 'cover',
+  backgroundRepeat: 'no-repeat'
+};
 
 let appPackRegistry: PackRegistry | null = null;
 

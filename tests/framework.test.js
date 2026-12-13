@@ -17,7 +17,7 @@ import {
   resetMemoryPackStoreForTest,
   saveCustomPack,
 } from '../src/framework/index';
-import { BUILTIN_PACKS } from '../src/packs/builtinPacks';
+import { BUILTIN_PACKS, DEFAULT_BACKDROP_STYLE, getAppPackRegistry } from '../src/packs/builtinPacks';
 
 const builtinAsset = (path = 'assets/logo.png') => ({ type: 'builtin', path });
 
@@ -570,54 +570,18 @@ describe('EffectRegistry', () => {
 /* ------------------------------------------------------------------ */
 
 describe('BUILTIN_PACKS', () => {
-  const byId = new Map(BUILTIN_PACKS.map((pack) => [pack.id, pack]));
+  it('ships no builtin packs (packless core)', () => {
+    expect(BUILTIN_PACKS).toEqual([]);
 
-  it('contains exactly the gakumasu and shinymasu packs', () => {
-    expect([...byId.keys()].sort()).toEqual(['gakumasu', 'shinymasu']);
+    const registry = getAppPackRegistry();
+    expect(registry.getAllPacks()).toEqual([]);
+    expect(registry.getDefaultPack()).toBeUndefined();
+    expect(registry.getPackById('anything')).toBeUndefined();
   });
 
-  it.each([
-    ['gakumasu', 13, 'TsukimuraTemari'],
-    ['shinymasu', 28, 'AsakuraTooru'],
-  ])('%s has %i fully populated themes and passes validation', (id, count, defaultId) => {
-    const pack = byId.get(id);
-    expect(pack).toBeDefined();
-
-    const result = validatePackManifest(pack);
-    expect(result.errors).toEqual([]);
-    expect(result.valid).toBe(true);
-
-    expect(pack.source).toBe('builtin');
-    expect(pack.schemaVersion).toBe(1);
-    expect(pack.name.length).toBeGreaterThan(0);
-    expect(pack.shortName.length).toBeGreaterThan(0);
-    expect(pack.version.length).toBeGreaterThan(0);
-    expect(pack.assets.logo.type).toBe('builtin');
-    expect(pack.assets.title.type).toBe('builtin');
-
-    expect(pack.themes).toHaveLength(count);
-    expect(pack.defaultThemeId).toBe(defaultId);
-    expect(pack.themes.some((theme) => theme.id === pack.defaultThemeId)).toBe(true);
-    expect(new Set(pack.themes.map((theme) => theme.id)).size).toBe(count);
-    expect(new Set(pack.themes.map((theme) => theme.feedKey)).size).toBe(count);
-
-    for (const theme of pack.themes) {
-      expect(theme.id).toMatch(/^[a-zA-Z0-9_-]+$/);
-      expect(theme.displayName.length).toBeGreaterThan(0);
-      expect(theme.color).toMatch(/^#[0-9a-f]{6}$/);
-      expect(theme.avatar.type).toBe('builtin');
-      expect(theme.avatar.path.length).toBeGreaterThan(0);
-      expect(theme.wallpaper.type).toBe('builtin');
-      expect(theme.wallpaper.path.length).toBeGreaterThan(0);
-      expect(theme.link).toMatch(/^https?:\/\//);
-      expect(theme.feedKey.length).toBeGreaterThan(0);
-    }
-
-    expect(pack.capabilities.feeds.enabled).toBe(true);
-    expect(pack.capabilities.feeds.officialLink).toMatch(/^https:\/\//);
-    expect(pack.capabilities.feeds.endpoint).toBeTruthy();
-    expect(pack.capabilities.events.enabled).toBe(true);
-    expect(pack.capabilities.events.endpoint).toBeTruthy();
-    expect(['sakura', 'none']).toContain(pack.capabilities.effects.defaultEffect);
+  it('exposes an elegant default backdrop for the packless state', () => {
+    expect(DEFAULT_BACKDROP_STYLE.background).toContain('radial-gradient');
+    expect(DEFAULT_BACKDROP_STYLE.backgroundSize).toBe('cover');
+    expect(DEFAULT_BACKDROP_STYLE.backgroundRepeat).toBe('no-repeat');
   });
 });

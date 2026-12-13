@@ -1,6 +1,6 @@
 {
-  "name": "アイマス",
-  "description": "アイマス最高",
+  "name": "packtab-framework",
+  "description": "Pack-driven browser newtab extension framework",
   "private": true,
   "version": "1.1.0",
   "type": "module",
@@ -17,6 +17,7 @@
     "check:purity": "node scripts/check-framework-purity.mjs",
     "pack:audit": "node scripts/pack-cli.mjs audit",
     "pack:scaffold": "node scripts/pack-cli.mjs scaffold",
+    "pack:build": "node scripts/pack-cli.mjs build",
     "ci": "npm run check:purity && npm test && npm run compile && npm run build && npm run build:firefox",
     "postinstall": "wxt prepare"
   },
