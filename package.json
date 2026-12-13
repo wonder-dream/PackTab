@@ -14,6 +14,8 @@
     "zip:firefox": "wxt zip -b firefox",
     "compile": "vue-tsc --noEmit",
     "test": "vitest run",
+    "check:purity": "node scripts/check-framework-purity.mjs",
+    "ci": "npm run check:purity && npm test && npm run compile && npm run build && npm run build:firefox",
     "postinstall": "wxt prepare"
   },
   "dependencies": {
