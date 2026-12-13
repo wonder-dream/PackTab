@@ -73,9 +73,55 @@ export function usePackView({ includeLogos = false } = {}) {
     restoreSelection(true);
   }
   let unsubscribe;
+  let removeChromeListeners = () => {};
+
+  // 跨页同步：其它页面保存/删除资源包后，重新读取 IndexedDB 并刷新视图。
+  let reloading = false;
+  let dirty = false;
+  async function reloadCustomPacks() {
+    if (disposed) return;
+    dirty = true;
+    if (reloading) return;
+    reloading = true;
+    // 合并同一轮通知；读取期间的新写入必须触发尾随重载。
+    await Promise.resolve();
+    while (dirty && !disposed) {
+      dirty = false;
+      try {
+        await registry.reloadCustomPacks(); // registry.emit 驱动视图刷新
+      } catch (error) {
+        console.warn('自定义资源包同步失败', error);
+      }
+    }
+    reloading = false;
+  }
+
+  function handleChromeStorage(changes, namespace) {
+    if (namespace !== 'local' || !changes?.packs_change?.newValue) return;
+    reloadCustomPacks();
+  }
+
+  function handleRuntimeMessage(message) {
+    if (message?.type !== 'PACKS_CHANGE') return;
+    reloadCustomPacks();
+  }
+
   onMounted(async () => {
+    const ready = registry.init();
+    if (typeof chrome !== 'undefined' && chrome?.storage?.onChanged) {
+      chrome.storage.onChanged.addListener(handleChromeStorage);
+      removeChromeListeners = () => chrome.storage.onChanged.removeListener(handleChromeStorage);
+    }
+    if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
+      const removeStorageListener = removeChromeListeners;
+      chrome.runtime.onMessage.addListener(handleRuntimeMessage);
+      removeChromeListeners = () => {
+        removeStorageListener();
+        chrome.runtime.onMessage.removeListener(handleRuntimeMessage);
+      };
+    }
     try {
-      await registry.init();
+      await ready;
     } catch (error) {
       console.warn('自定义资源包加载失败', error);
     }
@@ -83,8 +129,10 @@ export function usePackView({ includeLogos = false } = {}) {
     unsubscribe = registry.subscribe(refresh);
     refresh();
   });
+
   onBeforeUnmount(() => {
     disposed = true;
+    removeChromeListeners();
     unsubscribe?.();
     pool.releaseAll();
   });

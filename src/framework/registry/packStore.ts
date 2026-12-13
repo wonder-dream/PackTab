@@ -38,6 +38,30 @@ export async function saveCustomPack(manifest: PackManifest): Promise<void> {
   await runRequest('readwrite', (store) => store.put(manifest));
 }
 
+/** Compare and write in one transaction, including across extension pages. null = create only. */
+export async function savePackIfUnchanged(manifest: PackManifest, expected: PackManifest | null): Promise<boolean> {
+  const snapshot = JSON.stringify(expected);
+  const matches = (current?: PackManifest) => JSON.stringify(current ?? null) === snapshot;
+  if (!supportsIndexedDb()) {
+    if (!matches(memoryStore.get(manifest.id))) return false;
+    memoryStore.set(manifest.id, manifest);
+    return true;
+  }
+  const db = await database.open();
+  const tx = db.transaction(STORE_NAME, 'readwrite');
+  const store = tx.objectStore(STORE_NAME);
+  const request = store.get(manifest.id);
+  let changed = false;
+  request.onsuccess = () => {
+    if (matches(request.result)) {
+      store.put(manifest);
+      changed = true;
+    }
+  };
+  await transactionDone(tx);
+  return changed;
+}
+
 export async function deleteCustomPack(id: string): Promise<void> {
   if (!supportsIndexedDb()) {
     memoryStore.delete(id);

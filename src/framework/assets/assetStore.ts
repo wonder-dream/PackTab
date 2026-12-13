@@ -26,7 +26,7 @@ export async function putAssetBlob(key: string, blob: Blob): Promise<void> {
   await transactionDone(transaction);
 }
 
-export async function getAssetBlob(key: string): Promise<Blob | null> {
+export async function getAssetBlob(key: string, strict = false): Promise<Blob | null> {
   assertKey(key);
   if (!canUseIndexedDb()) return memoryStore.get(key) ?? null;
   try {
@@ -35,7 +35,8 @@ export async function getAssetBlob(key: string): Promise<Blob | null> {
     const request = transaction.objectStore(STORE_NAME).get(key);
     await transactionDone(transaction);
     return request.result instanceof Blob ? request.result : null;
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return null;
   }
 }

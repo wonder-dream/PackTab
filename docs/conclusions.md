@@ -2,7 +2,7 @@
 
 ## 验收标准当前状态
 
-- Vitest 自动化回归测试：✅ 5 文件 / 54 用例全部通过
+- Vitest 自动化回归测试：✅ 6 文件 / 73 用例全部通过
 - TypeScript 类型检查（`vue-tsc --noEmit`）：✅ 0 errors
 - Chrome MV3 / Firefox MV2 双端生产构建：✅ 均通过
 - Manifest 最小权限合规：✅ 仅含 `storage`，已移除无用 `content_scripts` 注入
@@ -20,3 +20,4 @@
 - 推文与 Live 请求接入 `AbortController` + 请求序号，推文 ID 改用纯字符串读写，Nitter 图片映射改用 `new URL()` 精确解析 [[26-12-13-13-企业级Bug清理与测试基线建设]]
 - 建立 Vitest + jsdom 自动化回归基线，并通过 `vue-tsc` 与 Chrome/Firefox 双端构建门禁 [[26-12-13-13-企业级Bug清理与测试基线建设]]
 - 完成通用资源包 Framework 核心底座（`src/framework/`）及三页面去硬编码接入，内置示例包通过严格 Schema 校验且旧用户数据零破坏兼容 [[26-12-13-15-通用资源包Framework底座与三页面接入]]
+- 完成插件内可视化资源包工作台 `PackStudio.vue`、IndexedDB 图片压缩入库、内置包一键克隆及跨页 `PACKS_CHANGE` 同步 [[26-12-13-15-PackStudio可视化工作台与资产压缩]]

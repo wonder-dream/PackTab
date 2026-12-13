@@ -65,6 +65,9 @@
         </div>
       </el-card>
 
+      <!-- 资源包工作台 -->
+      <PackStudio :packs="allPacks" :current-project="currentProject" @selected="syncExternalProjectAndMember" />
+
       <!-- 页面组件设置区域 -->
       <el-card class="settings-card" shadow="hover">
         <template #header>
@@ -210,11 +213,13 @@ import {
   getDefaultMemberByProject
 } from '/src/utils/util.js'
 import { Plus} from '@element-plus/icons-vue'
+import PackStudio from '/components/PackStudio.vue'
 
 export default {
   name: "Options",
   components: {
     Plus,
+    PackStudio,
   },
   setup() {
     return usePackView();

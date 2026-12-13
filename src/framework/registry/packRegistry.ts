@@ -1,7 +1,7 @@
 import type { PackManifest, ThemeItem } from '../schema/types';
 import { validatePackManifest } from '../schema/validator';
 import { deleteAssetsByPrefix } from '../assets/assetStore';
-import { deleteCustomPack, listCustomPacks, saveCustomPack } from './packStore';
+import { deleteCustomPack, listCustomPacks, saveCustomPack, savePackIfUnchanged } from './packStore';
 
 export class PackRegistry {
   private builtinPacks: PackManifest[] = [];
@@ -30,6 +30,11 @@ export class PackRegistry {
       });
     }
     return this.initPromise;
+  }
+
+  /** Reload custom packs from the pack store, e.g. after another page changed them. */
+  reloadCustomPacks(): Promise<void> {
+    return this.enqueue(() => this.loadCustomPacks());
   }
 
   getAllPacks(): PackManifest[] {
@@ -77,7 +82,8 @@ export class PackRegistry {
   }
 
   async upsertCustomPack(
-    raw: unknown
+    raw: unknown,
+    expected?: PackManifest | null
   ): Promise<{ ok: boolean; errors?: string[]; manifest?: PackManifest }> {
     const validation = validatePackManifest(raw);
     if (!validation.valid || !validation.manifest) {
@@ -91,7 +97,11 @@ export class PackRegistry {
         errors: [`Pack id "${manifest.id}" is reserved by a builtin pack`],
       });
       if (this.isBuiltinId(manifest.id)) return reserved();
-      await saveCustomPack(manifest);
+      if (expected === undefined) {
+        await saveCustomPack(manifest);
+      } else if (!await savePackIfUnchanged(manifest, expected)) {
+        return { ok: false, errors: ['Pack already exists or was changed or removed elsewhere'] };
+      }
       // Synchronous builtin registration can run while the save is pending.
       if (this.isBuiltinId(manifest.id)) return reserved();
       this.customPacks.set(manifest.id, manifest);
