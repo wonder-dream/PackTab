@@ -6,5 +6,7 @@ export * from './assets/imageCompress';
 export * from './registry/packStore';
 export * from './registry/packRegistry';
 export * from './registry/packCloning';
+export * from './pack/packCodec';
+export * from './pack/remoteInstaller';
 export * from './capabilities/capabilityResolver';
 export * from './effects/effectRegistry';

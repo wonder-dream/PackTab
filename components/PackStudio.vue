@@ -5,7 +5,11 @@
         <span>资源包工作台</span>
         <div class="studio-toolbar">
           <span class="storage-usage">IndexedDB 资产占用：{{ storageUsageText }}</span>
-          <!-- Phase 3：导入/导出 ZIP 与远程索引源按钮 -->
+          <input ref="zipInput" type="file" accept=".zip" hidden @change="importZip" />
+          <el-button size="small" :loading="importing" :disabled="transferBusy" @click="$refs.zipInput.click()">
+            导入 .zip 资源包
+          </el-button>
+          <el-button size="small" :disabled="importing" @click="remoteVisible = true">远程资源包源</el-button>
           <slot name="extra-actions"></slot>
           <el-button type="primary" size="small" @click="openCreateDialog">新建资源包</el-button>
         </div>
@@ -61,6 +65,9 @@
             设为当前
           </el-button>
           <el-button size="small" @click="clonePack(pack)">克隆为自定义</el-button>
+          <el-button size="small" :loading="exportingId === pack.id" :disabled="transferBusy" @click="exportZip(pack)">
+            导出 .zip
+          </el-button>
           <el-button
             v-if="pack.source !== 'builtin'"
             size="small"
@@ -83,6 +90,34 @@
       </div>
     </div>
     <el-empty v-else description="暂无资源包" :image-size="72" />
+
+    <el-dialog v-model="remoteVisible" title="远程资源包源" width="min(680px, 92vw)">
+      <form class="remote-source" @submit.prevent="loadRemoteIndex">
+        <el-input v-model="indexUrl" aria-label="远程 pack-index.json URL" placeholder="https://…/pack-index.json"
+          :disabled="loadingIndex || !!installingId" clearable />
+        <el-button native-type="submit" type="primary" :loading="loadingIndex" :disabled="!indexUrl.trim() || !!installingId">
+          加载索引
+        </el-button>
+      </form>
+      <el-alert v-if="indexError" type="error" :title="indexError" :closable="false" show-icon />
+      <template v-if="remoteIndex">
+        <strong>{{ remoteIndex.name }} · {{ remoteIndex.packs.length }} 个资源包</strong>
+        <el-empty v-if="!remoteIndex.packs.length" description="该源暂无资源包" :image-size="64" />
+        <div class="remote-list">
+          <div v-for="entry in remoteIndex.packs" :key="entry.id" class="remote-entry">
+            <div>
+              <strong>{{ entry.name }}（{{ entry.shortName }}）</strong>
+              <div class="remote-meta">v{{ entry.version }} · {{ entry.author || '作者未知' }} · {{ entry.sizeBytes == null ? '体积未知' : formatBytes(entry.sizeBytes) }}</div>
+              <div>{{ entry.description || '暂无简介' }}</div>
+            </div>
+            <el-button size="small" type="primary" plain :loading="installingId === entry.id"
+              :disabled="transferBusy || remoteAction(entry) === 'ID 冲突'" @click="installEntry(entry)">
+              {{ remoteAction(entry) }}
+            </el-button>
+          </div>
+        </div>
+      </template>
+    </el-dialog>
 
     <el-dialog
       v-model="dialogVisible"
@@ -278,6 +313,11 @@ import {
 import { getAppPackRegistry } from '/src/packs/builtinPacks'
 import {
   AssetUrlPool,
+  MAX_PACK_ZIP_BYTES,
+  importPackFromZip,
+  exportPackToZip,
+  fetchRemotePackIndex,
+  installRemotePack,
   putAssetBlob,
   deleteAssetBlob,
   deleteAssetsByPrefix,
@@ -289,11 +329,21 @@ import {
   createEmptyCustomPackDraft as createEmptyPack
 } from '/src/framework/index'
 
+const INDEX_URL_KEY = 'packStudio.lastIndexUrl';
+
 export default {
   name: 'PackStudio',
   data() {
     return {
       packs: [],
+      importing: false,
+      exportingId: '',
+      installingId: '',
+      remoteVisible: false,
+      loadingIndex: false,
+      indexUrl: '',
+      remoteIndex: null,
+      indexError: '',
       currentProject: '',
       storageUsageBytes: 0,
       urls: {},
@@ -308,15 +358,35 @@ export default {
       saveErrors: []
     };
   },
+  watch: {
+    indexUrl(value) {
+      this.remoteIndex = null;
+      this.indexError = '';
+      try {
+        localStorage.setItem(INDEX_URL_KEY, value.trim());
+      } catch (error) {
+        console.warn('无法保存资源包源地址', error);
+      }
+    }
+  },
   computed: {
+    transferBusy() {
+      return this.importing || !!this.exportingId || !!this.installingId;
+    },
     storageUsageText() {
       return formatBytes(this.storageUsageBytes);
     }
   },
   created() {
+    try {
+      this.indexUrl = localStorage.getItem(INDEX_URL_KEY) || '';
+    } catch (error) {
+      console.warn('无法读取资源包源地址', error);
+    }
     this.registry = getAppPackRegistry();
     this.pool = new AssetUrlPool();
     this.unsubscribe = null;
+    this.disposed = false;
   },
   async mounted() {
     try {
@@ -324,12 +394,14 @@ export default {
     } catch (error) {
       console.warn('自定义资源包加载失败', error);
     }
+    if (this.disposed) return;
     this.unsubscribe = this.registry.subscribe(() => {
       this.refreshPacks();
     });
     await this.refreshPacks();
   },
   beforeUnmount() {
+    this.disposed = true;
     this.unsubscribe?.();
     this.unsubscribe = null;
     this.pool.releaseAll();
@@ -337,6 +409,104 @@ export default {
     this.resolvedKeys = [];
   },
   methods: {
+    formatBytes,
+
+    async finishImport(result) {
+      if (!result.ok || !result.manifest) throw new Error(result.errors?.[0] || '资源包安装失败');
+      notifyNewTab('PACKS_CHANGE', { packId: result.manifest.id });
+      if (this.disposed) return;
+      await this.refreshPacks();
+      this.$message.success(`已安装「${result.manifest.name}」`);
+    },
+
+    async importZip(event) {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (!file || this.transferBusy) return;
+      this.importing = true;
+      try {
+        if (file.size > MAX_PACK_ZIP_BYTES) throw new Error(`压缩包不能超过 ${formatBytes(MAX_PACK_ZIP_BYTES)}`);
+        await this.registry.init();
+        const buf = await file.arrayBuffer();
+        const result = await importPackFromZip(new Uint8Array(buf), this.registry, { onIdConflict: 'rename' });
+        await this.finishImport(result);
+      } catch (error) {
+        this.$message.error(error?.message || '导入失败');
+      } finally {
+        this.importing = false;
+      }
+    },
+
+    async exportZip(pack) {
+      if (this.transferBusy) return;
+      this.exportingId = pack.id;
+      try {
+        const bytes = await exportPackToZip(pack, {
+          requireBuiltinAssets: true,
+          fetchBuiltinAsset: path => fetch(this.assetUrl({ type: 'builtin', path })).then(r => r.ok ? r.blob() : null)
+        });
+        const link = document.createElement('a');
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
+        try {
+          link.href = url;
+          link.download = `${pack.id}.zip`;
+          document.body.appendChild(link);
+          link.click();
+        } finally {
+          link.remove();
+          URL.revokeObjectURL(url);
+        }
+      } catch (error) {
+        this.$message.error(error?.message || '导出失败');
+      } finally {
+        this.exportingId = '';
+      }
+    },
+
+    async loadRemoteIndex() {
+      const url = this.indexUrl.trim();
+      if (!url || this.loadingIndex || this.installingId) return;
+      this.loadingIndex = true;
+      this.remoteIndex = null;
+      this.indexError = '';
+      try {
+        await this.registry.init();
+        const result = await fetchRemotePackIndex(url);
+        if (!result.ok) throw new Error(result.error);
+        this.remoteIndex = result.index;
+      } catch (error) {
+        this.indexError = error?.message || '加载索引失败';
+      } finally {
+        this.loadingIndex = false;
+      }
+    },
+
+    remoteAction(entry, pack = this.packs.find(item => item.id === entry.id)) {
+      if (!pack) return '安装';
+      return pack.source === 'remote' && pack.remoteMeta?.indexUrl === this.indexUrl.trim() ? '更新' : 'ID 冲突';
+    },
+
+    async installEntry(entry) {
+      if (this.transferBusy) return;
+      this.installingId = entry.id;
+      try {
+        const existing = this.registry.getPackById(entry.id);
+        if (this.remoteAction(entry, existing) === 'ID 冲突') {
+          throw new Error('不能覆盖本地包或其他来源的资源包');
+        }
+        const result = await installRemotePack(entry, this.registry, {
+          indexUrl: this.indexUrl.trim(),
+          expectedPack: existing,
+          onIdConflict: existing ? 'overwrite' : 'reject'
+        });
+        await this.finishImport(result);
+      } catch (error) {
+        this.$message.error(error?.message || '安装失败');
+      } finally {
+        this.installingId = '';
+      }
+    },
+
     async refreshPacks() {
       this.packs = this.registry.getAllPacks();
       this.currentProject = storage.getString(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT)
@@ -876,6 +1046,24 @@ export default {
   flex-wrap: wrap;
   margin-top: auto;
 }
+
+.remote-source,
+.remote-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.remote-source { margin-bottom: 18px; }
+.remote-list { max-height: 52vh; overflow-y: auto; margin-top: 10px; }
+.remote-entry {
+  padding: 14px 4px;
+  border-top: 1px solid var(--el-border-color-lighter);
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.remote-meta { margin: 4px 0; font-size: 12px; color: var(--el-text-color-regular); }
 
 /* 编辑弹窗 */
 .pack-editor {
