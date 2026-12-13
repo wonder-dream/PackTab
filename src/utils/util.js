@@ -1,25 +1,30 @@
 import { APP_CONFIG } from './appConfig.js';
-import {
-  members as gakumasuMembers,
-  DEFAULT_MEMBERS as gakumasuDefaultMember
-} from './gakumasuConfig.js';
-import {
-  members as shinymasuMembers,
-  DEFAULT_MEMBERS as shinymasuDefaultMember
-} from './shinymasuConfig.js';
+import { getAppPackRegistry } from '../packs/builtinPacks';
 
 // 通用 UI/数据工具函数
 
 export function normalizeProject(project) {
-  return project === 'shinymasu' ? 'shinymasu' : 'gakumasu';
+  const registry = getAppPackRegistry();
+  return (registry.getPackById(project) ?? registry.getDefaultPack())?.id ?? APP_CONFIG.DEFAULTS.CURRENT_PROJECT;
+}
+
+export function asMember(theme) {
+  return {
+    name: theme.id,
+    memberName: theme.displayName,
+    color: theme.color.replace(/^#/, ''),
+    link: theme.link ?? '',
+    twitter: theme.feedKey ?? ''
+  };
 }
 
 export function getProjectMembers(project) {
-  return normalizeProject(project) === 'shinymasu' ? shinymasuMembers : gakumasuMembers;
+  const pack = getAppPackRegistry().getPackById(normalizeProject(project));
+  return pack?.themes.map(asMember) ?? [];
 }
 
 export function getDefaultMemberByProject(project) {
-  return normalizeProject(project) === 'shinymasu' ? shinymasuDefaultMember : gakumasuDefaultMember;
+  return getAppPackRegistry().getDefaultTheme(normalizeProject(project))?.id;
 }
 
 export function parseBooleanSetting(value, defaultValue) {
@@ -56,29 +61,26 @@ export function toRgba(rgb, alpha) {
   return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${alpha})`;
 }
 
+function findMember(project, lookup) {
+  const registry = getAppPackRegistry();
+  const ids = project ? [normalizeProject(project)] : registry.getAllPacks().map(pack => pack.id);
+  for (const id of ids) {
+    const theme = lookup(registry, id);
+    if (theme) return asMember(theme);
+  }
+}
+
 // 通过内部名获取成员（支持指定企划，未指定时跨企划兜底）
 export function getMemberByName(name, project) {
   if (!name) return undefined;
-  if (project) {
-    return getProjectMembers(project).find(m => m.name === name);
-  }
-  return (
-    gakumasuMembers.find(m => m.name === name) ||
-    shinymasuMembers.find(m => m.name === name)
-  );
+  return findMember(project, (registry, id) => registry.getTheme(id, name));
 }
 
 // 通过 twitter 账号获取成员（支持指定企划，未指定时跨企划兜底）
 export function getMemberByTwitter(twitter, project) {
   const t = String(twitter || '').toLowerCase();
   if (!t) return undefined;
-  if (project) {
-    return getProjectMembers(project).find(m => (m.twitter || '').toLowerCase() === t);
-  }
-  return (
-    gakumasuMembers.find(m => (m.twitter || '').toLowerCase() === t) ||
-    shinymasuMembers.find(m => (m.twitter || '').toLowerCase() === t)
-  );
+  return findMember(project, (registry, id) => registry.getThemeByFeedKey(id, t));
 }
 
 // 获取成员显示名称

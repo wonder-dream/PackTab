@@ -6,7 +6,7 @@
       <el-menu-item index="logo" @click="openMemberLink(0)">
         <img
             style="max-height: 100%; height: auto; width: auto;"
-            :src="`/${IMAGE_URL}${TITLE}`"
+            :src="assetUrl(currentPack?.assets.title)"
             draggable="false"
         />
       </el-menu-item>
@@ -20,13 +20,13 @@
           :index="String(index + 1)"
           @click="openMemberLink(index + 1)"
       >
-            <el-avatar :src="`/${IMAGE_URL}${HEAD_IMAGE_PREFIX}${member.name}.png`" @dragstart.prevent/>
+            <el-avatar :src="assetUrl(member.avatar)" @dragstart.prevent/>
       </el-menu-item>
         </div>
       </div>
 
       <!-- 成员动态按钮（固定） -->
-      <el-menu-item index="memberTwitterContent" style="margin-left: auto" @click="openMemberDrawer">
+      <el-menu-item v-if="capabilities.feeds.enabled" index="memberTwitterContent" style="margin-left: auto" @click="openMemberDrawer">
         <el-button type="primary" plain round>
           成员动态
           <span v-if="hasUnreadTweets" class="unread-badge"></span>
@@ -65,6 +65,7 @@
     </div>
     <!-- 推文抽屉 -->
     <el-drawer
+        v-if="capabilities.feeds.enabled"
         v-model="memberDrawerVisible"
         direction="rtl"
         size="600px"
@@ -99,7 +100,7 @@
               :title="selectedFilterMember === member.name ? '点击显示全部推文' : `点击只显示 @${member.memberName} 的推文`"
           >
             <el-avatar
-                :src="`/${IMAGE_URL}${HEAD_IMAGE_PREFIX}${member.name}.png`"
+                :src="assetUrl(member.avatar)"
                 class="member-avatar"
                 :style="{ width: '38px', height: '38px' }"
                 @dragstart.prevent
@@ -128,7 +129,7 @@
           <!-- 推文头部 -->
           <div class="tweet-header">
           <el-avatar
-              :src="`/${IMAGE_URL}${HEAD_IMAGE_PREFIX}${getAvatarName(tweet.member)}.png`"
+              :src="getTweetAvatar(tweet.member)"
               draggable="false"
               @dragstart.prevent
                 class="tweet-avatar"
@@ -233,15 +234,14 @@
           </button>
                   </div>
         <div class="project-grid">
-          <div class="project-item" :class="{ active: currentProject==='gakumasu' }" @click="chooseProject('gakumasu')">
-            <img :src="'/gakumasu/学マス-logo.png'" alt="学マス" class="project-logo" draggable="false" />
-                </div>
-          <div class="project-item" :class="{ active: currentProject==='shinymasu' }" @click="chooseProject('shinymasu')">
-            <img :src="'/shinymasu/シャニマス-logo.png'" alt="シャニマス" class="project-logo" draggable="false" />
-              </div>
-            </div>
-              </div>
-            </div>
+          <div v-for="pack in allPacks" :key="pack.id" class="project-item"
+               :class="{ active: currentProject === pack.id }" @click="chooseProject(pack.id)">
+            <img :src="assetUrl(pack.assets.logo)" :alt="pack.shortName || pack.name" class="project-logo" draggable="false" />
+            <span class="project-name">{{ pack.shortName || pack.name }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
             
     <!-- 书签管理模态框（组件） -->
     <BookmarkManager
@@ -256,7 +256,7 @@
     
     
     <!-- Live信息模态框（组件） -->
-    <LiveModal
+    <LiveModal v-if="capabilities.events.enabled"
       :visible="liveDialogVisible"
       :background-style="liveBackgroundStyle"
       @close="closeLiveDialog"
@@ -322,8 +322,8 @@
 <script>
 import $axios from '/src/utils/$axios.js'
 import { APP_CONFIG, searchEngines } from '/src/utils/appConfig.js'
-import { members as gakumasuMembers, DEFAULT_MEMBERS as gakumasuDefaultMembers, IMAGE_URL as gakumasuImageUrl, HEAD_IMAGE_PREFIX as gakumasuHeadImagePrefix, TITLE as gakumasuTitle, APP_NAME as gakumasuAppName, LOGO as gakumasuLogo, OFFICE_TWITTER as gakumasuOfficeTwitter } from '/src/utils/gakumasuConfig.js'
-import { members as shinymasuMembers, DEFAULT_MEMBERS as shinymasuDefaultMembers, IMAGE_URL as shinymasuImageUrl, HEAD_IMAGE_PREFIX as shinymasuHeadImagePrefix, TITLE as shinymasuTitle, APP_NAME as shinymasuAppName, LOGO as shinymasuLogo, OFFICE_TWITTER as shinymasuOfficeTwitter } from '/src/utils/shinymasuConfig.js'
+import { usePackView } from '/src/packs/usePackView.js'
+import { resolveCapabilities, createDefaultEffectRegistry } from '/src/framework/index'
 import ToolbarModal from '/components/ToolbarModal.vue'
 import BookmarkManager from '/components/BookmarkManager.vue'
 import LiveModal from '/components/LiveModal.vue'
@@ -338,19 +338,14 @@ import {
 export default {
   name: "NewTab",
   components: { ToolbarModal, BookmarkManager, LiveModal, BottomBookmarkBar },
+  setup() {
+    const { selectedMember, ...view } = usePackView({ includeLogos: true });
+    return { ...view, selectMember: selectedMember, effectRegistry: createDefaultEffectRegistry() };
+  },
   data() {
-    const currentProject = normalizeProject(
-      storage.get(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT) || APP_CONFIG.DEFAULTS.CURRENT_PROJECT
-    );
     const savedEngine = storage.get(APP_CONFIG.STORAGE_KEYS.DEFAULT_SEARCH_ENGINE) || APP_CONFIG.DEFAULTS.SEARCH_ENGINE;
     const engineIndex = searchEngines.findIndex(engine => engine.name === savedEngine);
-    const showSakura = parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_SAKURA), APP_CONFIG.DEFAULTS.SHOW_SAKURA);
-
     return {
-      // 当前企划
-      currentProject,
-      // 主题相关
-      selectMember: storage.get(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER) || getDefaultMemberByProject(currentProject),
       
       // 搜索相关
       searchValue: null,
@@ -384,8 +379,7 @@ export default {
       showBottomBookmarkBar: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_BOTTOM_BOOKMARK_BAR), APP_CONFIG.DEFAULTS.SHOW_BOTTOM_BOOKMARK_BAR),
       showToolbarButton: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_TOOLBAR_BUTTON), APP_CONFIG.DEFAULTS.SHOW_TOOLBAR_BUTTON),
       // 樱花特效
-      showSakura,
-      sakuraEnabledIntent: showSakura,
+      showSakura: false,
       
       // 工具栏相关
       toolbarDialogVisible: false,
@@ -410,7 +404,7 @@ export default {
       versionInfo: null,
       // 企划选择弹窗
       projectDialogVisible: false,
-      toolbarItems: [
+      baseToolbarItems: [
         { id: 1, action: 'bookmark', title: '书签', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'collect.png' },
         { id: 2, action: 'live', title: 'イベント·ライブ', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'Live.png' },
         { id: 3, action: 'project', title: '切换企划', icon: APP_CONFIG.DEFAULTS.UTILS_IMAGE_URL+'changeProject.png' },
@@ -545,17 +539,16 @@ export default {
     // 打开成员推特链接
     openMemberLink(index) {
       if (index === 0) {
-        const url = this.currentProject === 'gakumasu' ? gakumasuOfficeTwitter : shinymasuOfficeTwitter;
+        const url = this.capabilities.feeds.officialLink;
         if (url) window.open(url, '_blank', 'noopener,noreferrer');
       } else {
         const link = this.members[index - 1]?.link;
         if (link) window.open(link, '_blank', 'noopener,noreferrer');
       }
     },
-    // 获取成员头像名称（仅当前企划）
-    getAvatarName(memberTwitter) {
-      const target = (this.members || []).find(m => (m.twitter || '').toLowerCase() === (memberTwitter || '').toLowerCase());
-      return target ? target.name : 'default';
+    getTweetAvatar(memberTwitter) {
+      const target = this.members.find(m => m.twitter && m.twitter.toLowerCase() === (memberTwitter || '').toLowerCase());
+      return this.assetUrl(target?.avatar);
     },
 
     abortPendingTwitterRequest() {
@@ -570,12 +563,14 @@ export default {
       this.abortPendingTwitterRequest();
       const requestSeq = ++this.twitterRequestSeq;
       const requestProject = this.currentProject;
+      const { enabled, endpoint } = this.capabilities.feeds;
+      if (this.isUnmounted || !enabled || !endpoint) return;
       const controller = new AbortController();
       this.twitterAbortController = controller;
 
       try {
         const payload = { members: (this.members || []).map(m => (m.twitter || '').toLowerCase()).filter(Boolean) };
-        const res = await $axios.post(APP_CONFIG.TWITTER_API_ENDPOINT, payload, {
+        const res = await $axios.post(endpoint, payload, {
           signal: controller.signal
         });
         // 丢弃过期请求或已切换企划的响应
@@ -660,9 +655,9 @@ export default {
     setupSettingsChangeListener() {
       const localStorageListener = (e) => {
         if (e.key === APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT) {
-          this.handleProjectSync(e.newValue, storage.get(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER));
+          this.handleProjectSync(storage.getString(e.key), storage.getString(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER));
         } else if (e.key === APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER) {
-          this.handleThemeChange(e.newValue || this.getDefaultMember(), false);
+          this.handleThemeChange(storage.getString(e.key) || this.getDefaultMember(), false);
         } else if (e.key === APP_CONFIG.STORAGE_KEYS.DEFAULT_SEARCH_ENGINE) {
           this.handleSearchEngineChange(e.newValue || APP_CONFIG.DEFAULTS.SEARCH_ENGINE);
         } else if (e.key === APP_CONFIG.STORAGE_KEYS.CUSTOM_BG_URL) {
@@ -714,10 +709,7 @@ export default {
           }
           if (changes.theme_change?.newValue) {
             const themePayload = changes.theme_change.newValue;
-            if (themePayload.currentProject && themePayload.currentProject !== this.currentProject) {
-              return;
-            }
-            if (themePayload.memberName) {
+            if (themePayload.memberName && (!themePayload.currentProject || themePayload.currentProject === this.currentProject)) {
               this.handleThemeChange(themePayload.memberName, false);
             }
           }
@@ -732,22 +724,25 @@ export default {
 
     // 跨标签页同步企划与默认成员（切换企划时立即清空旧推文状态，避免短暂残留 C-05）
     handleProjectSync(project, memberName) {
-      const nextProject = normalizeProject(project || APP_CONFIG.DEFAULTS.CURRENT_PROJECT);
-      const projectChanged = nextProject !== this.currentProject;
-      if (projectChanged) {
-        this.currentProject = nextProject;
-        this.twitterContent = [];
-        this.filteredTwitterContent = [];
-        this.selectedFilterMember = null;
-        this.hasUnreadTweets = false;
-      }
-      const nextMember = memberName && this.members.some(m => m.name === memberName)
-        ? memberName
-        : this.getDefaultMember();
-      this.selectMember = nextMember;
-      if (projectChanged) {
-        this.getTwitterContent();
-      }
+      // 两个 Chrome 通道的通知可能晚于下一次本地切换。
+      const saved = storage.getString(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT);
+      if (saved && project !== saved) return;
+      this.currentProject = project || APP_CONFIG.DEFAULTS.CURRENT_PROJECT;
+      const selected = storage.getString(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER) ?? memberName;
+      this.selectMember = this.members.some(m => m.name === selected) ? selected : this.currentPack?.defaultThemeId;
+    },
+
+    // 同一 ID 的清单被替换时也必须作废旧请求。
+    applyPack() {
+      this.twitterContent = [];
+      this.filteredTwitterContent = [];
+      this.selectedFilterMember = null;
+      this.hasUnreadTweets = false;
+      this.imageLoadErrors = {};
+      if (!this.capabilities.feeds.enabled) this.memberDrawerVisible = false;
+      if (!this.capabilities.events.enabled) this.liveDialogVisible = false;
+      this.getTwitterContent();
+      this.handleSakuraChange(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_SAKURA));
     },
     
     // 处理自定义背景图变更
@@ -876,6 +871,7 @@ export default {
     
     // 打开成员推文抽屉
     openMemberDrawer() {
+      if (!this.capabilities.feeds.enabled) return;
       // 打开前先按当前企划过滤一次
       this.filterTweetsByCurrentProject();
       this.memberDrawerVisible = true;
@@ -917,7 +913,7 @@ export default {
       if (action === 'bookmark') {
         this.toolbarDialogVisible = false;
         this.bookmarkDialogVisible = true;
-      } else if (action === 'live') {
+      } else if (action === 'live' && this.capabilities.events.enabled) {
         this.toolbarDialogVisible = false;
         this.liveDialogVisible = true;
       } else if (action === 'gallery') {
@@ -1299,50 +1295,18 @@ export default {
 
     // 处理樱花特效显示变更
     handleSakuraChange(showSakura) {
-      this.showSakura = parseBooleanSetting(showSakura, APP_CONFIG.DEFAULTS.SHOW_SAKURA);
-      if (this.showSakura) {
-        this.enableSakura();
-      } else {
-        this.disableSakura();
+      this.showSakura = parseBooleanSetting(showSakura, this.capabilities.effects.defaultEffect === 'sakura');
+      if (!this.showSakura || this.isUnmounted) {
+        this.effectRegistry.stop('sakura');
+        return;
       }
-    },
-
-    enableSakura() {
-      try {
-        this.sakuraEnabledIntent = true;
-        const hideStyle = document.getElementById('sakura-hide-style');
-        if (hideStyle && hideStyle.parentNode) {
-          hideStyle.parentNode.removeChild(hideStyle);
-        }
-        const scriptId = 'sakura-script';
-        if (!document.getElementById(scriptId)) {
-          const script = document.createElement('script');
-          script.id = scriptId;
-          script.src = '/js/flower.js';
-          script.onload = () => {
-            if (this.sakuraEnabledIntent && typeof window.startSakura === 'function') {
-              window.startSakura();
-            }
-          };
-          document.body.appendChild(script);
-        } else if (typeof window.startSakura === 'function') {
-          window.startSakura();
-        }
-      } catch (e) { console.error('启用樱花失败', e); }
-    },
-
-    disableSakura() {
-      try {
-        this.sakuraEnabledIntent = false;
-        if (typeof window.stopSakura === 'function') {
-          window.stopSakura();
-        } else {
-          const canvas = document.getElementById('canvas_sakura');
-          if (canvas && canvas.parentNode) {
-            canvas.parentNode.removeChild(canvas);
-          }
-        }
-      } catch (e) { console.error('关闭樱花失败', e); }
+      if (!document.getElementById('sakura-script')) {
+        const script = document.createElement('script');
+        script.id = 'sakura-script';
+        script.src = '/js/flower.js';
+        document.body.appendChild(script);
+      }
+      this.effectRegistry.start('sakura');
     },
 
     // 获取当前企划的默认成员
@@ -1361,39 +1325,28 @@ export default {
         this.closeProjectDialog();
         return; // 已是当前企划，不处理
       }
-      this.currentProject = normalized;
+      const newDefaultMember = getDefaultMemberByProject(normalized);
       storage.set(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT, normalized);
-      const newDefaultMember = this.getDefaultMember();
-      this.selectMember = newDefaultMember;
       storage.set(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER, newDefaultMember);
-      // 立即清空旧企划推文与未读状态，防止切换加载期间残留旧企划数据 (C-05)
-      this.twitterContent = [];
-      this.filteredTwitterContent = [];
-      this.selectedFilterMember = null;
-      this.hasUnreadTweets = false;
+      this.handleProjectSync(normalized, newDefaultMember);
       notifyNewTab('PROJECT_CHANGE', {
         currentProject: normalized,
         memberName: newDefaultMember
       });
       this.closeProjectDialog();
-      // 切换完成后，重新拉取该企划推文
-      this.getTwitterContent();
     }
   },
+  watch: {
+    currentPack: { handler: 'applyPack', flush: 'sync' }
+  },
   mounted() {
-    // 确保 selectMember 正确设置
-    if (!this.members.find(m => m.name === this.selectMember)) {
-      this.selectMember = this.getDefaultMember();
-      storage.set(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER, this.selectMember);
-    }
+    this.applyPack();
     
     // 监听键盘事件
     window.addEventListener("keydown", this.keyDown);
     window.addEventListener("keydown", this.handleToolbarKeydown);
     // 监听点击事件，清除导航栏聚焦状态
     document.addEventListener("click", this.handleDocumentClick);
-    // 获取推文数据
-    this.getTwitterContent();
     
     // 监听设置与主题变更
     this.setupSettingsChangeListener();
@@ -1403,20 +1356,15 @@ export default {
     if (this.showTimeDisplay) {
       this.startTimeUpdate();
     }
-    // 根据设置启用/禁用樱花
-    if (this.showSakura) {
-      this.enableSakura();
-    } else {
-      this.disableSakura();
-    }
     // 按需恢复本地图库背景（不主动全量扫描目录）
     this.restoreLocalGalleryBackground().finally(() => {
-      this.updateCustomBackground();
+      if (!this.isUnmounted) this.updateCustomBackground();
     });
   },
   
   beforeUnmount() {
     this.isUnmounted = true;
+    this.twitterRequestSeq++;
     this.galleryBgRequestSeq++;
     this.galleryScanSeq++;
     // 清理事件监听器
@@ -1439,30 +1387,22 @@ export default {
     this.abortPendingTwitterRequest();
     // 停止时间更新
     this.stopTimeUpdate();
-    // 停止樱花动画并释放资源
-    this.disableSakura();
+    this.effectRegistry.stopAll();
     // 释放所有本地图库 Blob URL 并关闭 IndexedDB
     this.revokeGalleryThumbnailUrls();
     this.revokeLocalGalleryBgObjectUrl();
     this.closeGalleryDB();
   },
   computed: {
-    IMAGE_URL() {
-      return this.currentProject === 'gakumasu' ? gakumasuImageUrl : shinymasuImageUrl;
+    capabilities() {
+      return resolveCapabilities(this.currentPack);
     },
-    HEAD_IMAGE_PREFIX() {
-      return this.currentProject === 'gakumasu' ? gakumasuHeadImagePrefix : shinymasuHeadImagePrefix;
-    },
-    TITLE() {
-      return this.currentProject === 'gakumasu' ? gakumasuTitle : shinymasuTitle;
+    toolbarItems() {
+      return this.baseToolbarItems.filter(item => item.action !== 'live' || this.capabilities.events.enabled);
     },
     // 暴露 APP_CONFIG 到模板
     APP_CONFIG() {
       return APP_CONFIG;
-    },
-    // 成员列表
-    members() {
-      return this.currentProject === 'gakumasu' ? gakumasuMembers : shinymasuMembers;
     },
     
     // 搜索引擎列表
@@ -1489,19 +1429,8 @@ export default {
         };
       }
       
-      // 如果当前选择的成员不在列表中，使用默认成员
-      let memberIndex = this.selectMemberThemeIndex;
-      if (memberIndex === -1) {
-        const defaultMember = this.getDefaultMember();
-        memberIndex = this.members.findIndex(m => m.name === defaultMember);
-        if (memberIndex === -1) {
-          memberIndex = 0; // 使用第一个成员作为回退
-        }
-      }
-      
-      const bgImage = `/${this.IMAGE_URL}${this.members[memberIndex].name}.png`;
       return {
-        backgroundImage: `url('${bgImage}')`,
+        backgroundImage: this.wallpaperStyle,
         backgroundSize: 'cover',
         backgroundRepeat: 'no-repeat',
         height: '100vh',
@@ -1567,10 +1496,8 @@ export default {
       if (!this.members || this.members.length === 0 || this.selectMemberThemeIndex === -1) {
         return {};
       }
-      const member = this.members[this.selectMemberThemeIndex];
-      const bgImage = `/${this.IMAGE_URL}${member.name}.png`;
       return {
-        backgroundImage: `url('${bgImage}')`,
+        backgroundImage: this.wallpaperStyle,
         backgroundSize: 'cover',
         backgroundPosition: 'center',
         backgroundRepeat: 'no-repeat'
@@ -2434,7 +2361,7 @@ html, body, #app {  /*清除自带外边框*/
 .project-back-btn { position: absolute; left: 16px; top: 50%; transform: translateY(-50%); background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.2); color: #fff; cursor: pointer; transition: all 0.3s ease; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; border-radius: 50%; z-index: 3; }
 .project-back-btn:hover { background: rgba(255, 255, 255, 0.2); transform: translateY(-50%) scale(1.08); }
 .project-back-btn .back-icon { width: 20px; height: 20px; filter: brightness(0) invert(1); }
-.project-grid { flex: 1; position: relative; z-index: 2; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding: 24px; background: rgba(255, 255, 255, 0.08); backdrop-filter: blur(15px) saturate(1.5); -webkit-backdrop-filter: blur(15px) saturate(1.5); place-content: center; align-content: center; justify-items: center; align-items: center; }
+.project-grid { flex: 1; overflow: auto; position: relative; z-index: 2; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding: 24px; background: rgba(255, 255, 255, 0.08); backdrop-filter: blur(15px) saturate(1.5); -webkit-backdrop-filter: blur(15px) saturate(1.5); place-content: center; align-content: safe center; justify-items: center; align-items: center; }
 .project-item { background: rgba(255, 255, 255, 0.18); border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 12px; padding: 30px 20px; display: flex; flex-direction: column; align-items: center; cursor: pointer; transition: all 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94); position: relative; overflow: hidden; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.4); }
 .project-item:hover { transform: translateY(-3px) scale(1.02); background: rgba(255, 255, 255, 0.25); backdrop-filter: blur(22px) saturate(1.8); -webkit-backdrop-filter: blur(22px) saturate(1.8); border-color: rgba(255, 255, 255, 0.5); box-shadow: 0 8px 25px rgba(0, 0, 0, 0.25), 0 0 20px rgba(255, 255, 255, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.5); }
 .project-item.active { box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.35) inset; }

@@ -10,12 +10,12 @@
           <div class="theme-overlay">
             <div class="content-wrapper">
               <img 
-                :src="`/${IMAGE_URL}${HEAD_IMAGE_PREFIX}${selectedMember}.png`" 
+                :src="assetUrl(currentTheme?.avatar)" 
                 class="theme-avatar"
                 style="width: 50px; height: 50px; border-radius: 50%;"
                 draggable="false"
               />
-              <h3 class="theme-name">{{ getMemberDisplayName(selectedMember, currentProject) }}</h3>
+              <h3 class="theme-name">{{ currentTheme?.displayName }}</h3>
             </div>
           </div>
         </div>
@@ -35,7 +35,7 @@
            >
              <div class="member-content">
               <img 
-                :src="`/${IMAGE_URL}${HEAD_IMAGE_PREFIX}${member.name}.png`" 
+                :src="assetUrl(member.avatar)" 
                  class="member-avatar"
                  style="width: 24px; height: 24px; border-radius: 50%;"
                  draggable="false"
@@ -73,31 +73,17 @@
 
 <script>
 import { APP_CONFIG } from '/src/utils/appConfig.js'
-import { members as gakumasuMembers, DEFAULT_MEMBERS as gakumasuDefaultMembers, IMAGE_URL as gakumasuImageUrl, HEAD_IMAGE_PREFIX as gakumasuHeadImagePrefix } from '/src/utils/gakumasuConfig.js'
-import { members as shinymasuMembers, DEFAULT_MEMBERS as shinymasuDefaultMembers, IMAGE_URL as shinymasuImageUrl, HEAD_IMAGE_PREFIX as shinymasuHeadImagePrefix } from '/src/utils/shinymasuConfig.js'
-import { hexToRgb, toRgba, getMemberDisplayName, getDefaultMemberByProject, normalizeProject, storage, notifyNewTab } from '/src/utils/util.js'
+import { usePackView } from '/src/packs/usePackView.js'
+import { hexToRgb, toRgba, storage, notifyNewTab } from '/src/utils/util.js'
 
 export default {
   name: "PopPlugin",
-  data() {
-    const currentProject = normalizeProject(
-      storage.get(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT) || APP_CONFIG.DEFAULTS.CURRENT_PROJECT
-    );
-    return {
-      // 当前企划
-      currentProject,
-      selectedMember: storage.get(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER) || getDefaultMemberByProject(currentProject)
-    };
+  setup() {
+    return usePackView();
   },
   methods: {
     hexToRgb,
     toRgba,
-    getMemberDisplayName,
-    
-    // 获取当前企划的默认成员
-    getDefaultMember() {
-      return getDefaultMemberByProject(this.currentProject);
-    },
     
     // 切换成员主题
     changeMemberTheme(memberName) {
@@ -146,22 +132,7 @@ export default {
       };
     }
   },
-  mounted() {
-    // 确保选中的成员在列表中
-    if (!this.members.find(m => m.name === this.selectedMember)) {
-      this.selectedMember = this.getDefaultMember();
-    }
-  },
   computed: {
-    IMAGE_URL() {
-      return this.currentProject === 'gakumasu' ? gakumasuImageUrl : shinymasuImageUrl;
-    },
-    HEAD_IMAGE_PREFIX() {
-      return this.currentProject === 'gakumasu' ? gakumasuHeadImagePrefix : shinymasuHeadImagePrefix;
-    },
-    members() {
-      return this.currentProject === 'gakumasu' ? gakumasuMembers : shinymasuMembers;
-    },
     
     currentMemberTheme() {
       const member = this.members.find(m => m.name === this.selectedMember);
@@ -169,14 +140,13 @@ export default {
       
       const { r, g, b } = this.hexToRgb(member.color);
       return {
-        color: `rgb(${r}, ${g}, ${b})`,
-        bgImage: `/${this.IMAGE_URL}${member.name}.png`
+        color: `rgb(${r}, ${g}, ${b})`
       };
     },
     
     containerStyle() {
       return {
-        backgroundImage: `url('${this.currentMemberTheme.bgImage}')`,
+        backgroundImage: this.wallpaperStyle,
         backgroundSize: 'cover',
         backgroundPosition: 'center',
         backgroundRepeat: 'no-repeat'

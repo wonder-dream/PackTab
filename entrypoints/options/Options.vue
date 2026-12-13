@@ -4,8 +4,8 @@
     <div class="header" :style="headerStyle">
       <div class="logo-section">
         <img 
-          :src="`/${IMAGE_URL}${LOGO}`" 
-          alt="学マス" 
+          :src="assetUrl(currentPack?.assets.logo)"
+          :alt="APP_NAME" 
           class="logo"
           draggable="false"
         />
@@ -30,7 +30,7 @@
             <div class="theme-overlay">
               <div class="content-wrapper">
                 <img 
-                  :src="`/${IMAGE_URL}${HEAD_IMAGE_PREFIX}${selectedMember}.png`" 
+                  :src="assetUrl(currentTheme?.avatar)" 
                   class="theme-avatar"
                   draggable="false"
                 />
@@ -54,7 +54,7 @@
             >
               <div class="member-content">
                 <img 
-                  :src="`/${IMAGE_URL}${HEAD_IMAGE_PREFIX}${member.name}.png`" 
+                  :src="assetUrl(member.avatar)" 
                   class="member-avatar"
                   draggable="false"
                 />
@@ -199,15 +199,14 @@
 
 <script>
 import { APP_CONFIG, searchEngines, searchBoxSizes } from '/src/utils/appConfig.js'
-import { members as gakumasuMembers, DEFAULT_MEMBERS as gakumasuDefaultMembers, APP_NAME as gakumasuAppName, IMAGE_URL as gakumasuImageUrl, HEAD_IMAGE_PREFIX as gakumasuHeadImagePrefix, LOGO as gakumasuLogo } from '/src/utils/gakumasuConfig.js'
-import { members as shinymasuMembers, DEFAULT_MEMBERS as shinymasuDefaultMembers, APP_NAME as shinymasuAppName, IMAGE_URL as shinymasuImageUrl, HEAD_IMAGE_PREFIX as shinymasuHeadImagePrefix, LOGO as shinymasuLogo } from '/src/utils/shinymasuConfig.js'
+import { usePackView } from '/src/packs/usePackView.js'
+import { resolveCapabilities } from '/src/framework/index'
 import {
   storage,
   notifyNewTab,
   parseBooleanSetting,
   hexToRgb,
   toRgba,
-  normalizeProject,
   getDefaultMemberByProject
 } from '/src/utils/util.js'
 import { Plus} from '@element-plus/icons-vue'
@@ -217,14 +216,11 @@ export default {
   components: {
     Plus,
   },
+  setup() {
+    return usePackView();
+  },
   data() {
-    const currentProject = normalizeProject(
-      storage.get(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT) || APP_CONFIG.DEFAULTS.CURRENT_PROJECT
-    );
     return {
-      // 当前企划
-      currentProject,
-      selectedMember: storage.get(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER) || getDefaultMemberByProject(currentProject),
       defaultSearchEngine: storage.get(APP_CONFIG.STORAGE_KEYS.DEFAULT_SEARCH_ENGINE) || APP_CONFIG.DEFAULTS.SEARCH_ENGINE,
       customBgUrl: storage.get(APP_CONFIG.STORAGE_KEYS.CUSTOM_BG_URL) || null,
       showTimeDisplay: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_TIME_DISPLAY), APP_CONFIG.DEFAULTS.SHOW_TIME_DISPLAY),
@@ -232,10 +228,19 @@ export default {
       searchBoxSize: storage.get(APP_CONFIG.STORAGE_KEYS.SEARCH_BOX_SIZE) || APP_CONFIG.DEFAULTS.SEARCH_BOX_SIZE,
       showBottomBookmarkBar: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_BOTTOM_BOOKMARK_BAR), APP_CONFIG.DEFAULTS.SHOW_BOTTOM_BOOKMARK_BAR),
       showToolbarButton: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_TOOLBAR_BUTTON), APP_CONFIG.DEFAULTS.SHOW_TOOLBAR_BUTTON),
-      showSakura: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_SAKURA), APP_CONFIG.DEFAULTS.SHOW_SAKURA),
+      showSakura: false,
       optionsStorageListener: null,
       optionsChromeStorageListener: null
     };
+  },
+  watch: {
+    currentPack: {
+      immediate: true,
+      handler(pack) {
+        const defaultOn = resolveCapabilities(pack).effects.defaultEffect === 'sakura';
+        this.showSakura = parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_SAKURA), defaultOn);
+      }
+    }
   },
   methods: {
     // 解析布尔设置
@@ -381,7 +386,7 @@ export default {
           this.searchBoxSize = APP_CONFIG.DEFAULTS.SEARCH_BOX_SIZE;
           this.showBottomBookmarkBar = APP_CONFIG.DEFAULTS.SHOW_BOTTOM_BOOKMARK_BAR;
           this.showToolbarButton = APP_CONFIG.DEFAULTS.SHOW_TOOLBAR_BUTTON;
-          this.showSakura = APP_CONFIG.DEFAULTS.SHOW_SAKURA;
+          this.showSakura = resolveCapabilities(this.currentPack).effects.defaultEffect === 'sakura';
 
           storage.removeKeys(APP_CONFIG.RESETTABLE_SETTING_KEYS);
           notifyNewTab('THEME_CHANGE', {
@@ -415,14 +420,9 @@ export default {
 
     // 被动同步外部企划/成员变化（不回写存储）
     syncExternalProjectAndMember(project, memberName) {
-      const nextProject = normalizeProject(project || this.currentProject);
-      this.currentProject = nextProject;
-      const validMembers = nextProject === 'shinymasu' ? shinymasuMembers : gakumasuMembers;
-      if (memberName && validMembers.some(m => m.name === memberName)) {
-        this.selectedMember = memberName;
-      } else if (!validMembers.some(m => m.name === this.selectedMember)) {
-        this.selectedMember = getDefaultMemberByProject(nextProject);
-      }
+      this.currentProject = project || APP_CONFIG.DEFAULTS.CURRENT_PROJECT;
+      this.selectedMember = this.members.some(m => m.name === memberName)
+        ? memberName : this.currentPack?.defaultThemeId;
     },
     
     // 获取当前企划的默认成员
@@ -578,12 +578,6 @@ export default {
     }
   },
   mounted() {
-    // 确保选中的成员在列表中
-    if (!this.members.find(m => m.name === this.selectedMember)) {
-      this.selectedMember = this.getDefaultMember();
-      storage.set(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER, this.selectedMember);
-    }
-    
     // 验证默认搜索引擎
     const validEngines = searchEngines.map(engine => engine.name);
     if (!validEngines.includes(this.defaultSearchEngine)) {
@@ -594,9 +588,9 @@ export default {
     // 订阅外部企划与主题变更，防止长开 Options 页面持有过期企划 (B-02)
     this.optionsStorageListener = (event) => {
       if (event.key === APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT) {
-        this.syncExternalProjectAndMember(event.newValue, storage.get(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER));
-      } else if (event.key === APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER && event.newValue) {
-        this.syncExternalProjectAndMember(this.currentProject, event.newValue);
+        this.syncExternalProjectAndMember(storage.getString(event.key), storage.getString(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER));
+      } else if (event.key === APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER) {
+        this.syncExternalProjectAndMember(this.currentProject, storage.getString(event.key));
       }
     };
     window.addEventListener('storage', this.optionsStorageListener);
@@ -606,7 +600,10 @@ export default {
         if (namespace !== 'local') return;
         if (changes.project_change?.newValue) {
           const p = changes.project_change.newValue;
-          this.syncExternalProjectAndMember(p.currentProject, p.memberName);
+          const saved = storage.getString(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT);
+          if (!saved || saved === p.currentProject) {
+            this.syncExternalProjectAndMember(p.currentProject, storage.getString(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER) ?? p.memberName);
+          }
         } else if (changes.theme_change?.newValue) {
           const t = changes.theme_change.newValue;
           if (!t.currentProject || t.currentProject === this.currentProject) {
@@ -628,27 +625,13 @@ export default {
     }
   },
   computed: {
-    IMAGE_URL() {
-      return this.currentProject === 'gakumasu' ? gakumasuImageUrl : shinymasuImageUrl;
-    },
-    HEAD_IMAGE_PREFIX() {
-      return this.currentProject === 'gakumasu' ? gakumasuHeadImagePrefix : shinymasuHeadImagePrefix;
-    },
-    LOGO() {
-      return this.currentProject === 'gakumasu' ? gakumasuLogo : shinymasuLogo;
-    },
     // 应用配置
     APP_CONFIG() {
       return APP_CONFIG;
     },
     // 应用名称（从新配置）
     APP_NAME() {
-      return this.currentProject === 'gakumasu' ? gakumasuAppName : shinymasuAppName;
-    },
-    
-    // 成员列表
-    members() {
-      return this.currentProject === 'gakumasu' ? gakumasuMembers : shinymasuMembers;
+      return this.currentPack?.name ?? '';
     },
     
     // 搜索引擎列表
@@ -669,15 +652,14 @@ export default {
       const { r, g, b } = hexToRgb(member.color);
       
       return {
-        color: `rgb(${r}, ${g}, ${b})`,
-        bgImage: `/${this.IMAGE_URL}${member.name}.png`
+        color: `rgb(${r}, ${g}, ${b})`
       };
     },
     
     // 容器背景样式
     containerStyle() {
       return {
-        backgroundImage: `url('${this.currentMemberTheme.bgImage}')`,
+        backgroundImage: this.wallpaperStyle,
         backgroundSize: 'cover',
         backgroundPosition: 'center',
         backgroundRepeat: 'no-repeat'
