@@ -1,430 +1,123 @@
-
 <template>
-  <div class="popup-container" :style="containerStyle">
-
-    <!-- 主要内容区域 -->
-    <div class="content">
-      <template v-if="allPacks.length">
-        <!-- 当前主题预览 -->
-        <div class="current-theme-section">
-          <div class="theme-preview" :style="themePreviewStyle">
-            <div class="theme-overlay">
-              <div class="content-wrapper">
-                <img 
-                  :src="assetUrl(currentTheme?.avatar)" 
-                  class="theme-avatar"
-                  style="width: 50px; height: 50px; border-radius: 50%;"
-                  draggable="false"
-                />
-                <h3 class="theme-name">{{ currentTheme?.displayName }}</h3>
-              </div>
-            </div>
-          </div>
+  <main class="popup" :style="backdropStyle">
+    <div class="panel">
+      <header>
+        <el-icon class="mark"><Collection /></el-icon>
+        <strong>PackTab</strong>
+        <button v-if="hasPacks" class="settings-link" @click="openPage('options.html#appearance')">
+          <el-icon><Setting /></el-icon> 外观设置
+        </button>
+      </header>
+      <template v-if="hasPacks">
+        <label class="pack">
+          <span>当前资源包</span>
+          <select :value="currentProject" :title="currentPack?.name" @change="selectPack($event.target.value)">
+            <option v-for="pack in allPacks" :key="pack.id" :value="pack.id">{{ pack.name }}</option>
+          </select>
+        </label>
+        <div class="caption">主题角色 <span>{{ members.length }}</span></div>
+        <ThemePicker :members="members" :selected="selectedMember" :asset-url="assetUrl" @select="selectTheme" />
+        <div class="actions">
+          <button @click="focusMode"><el-icon><Aim /></el-icon>{{ newTabId == null ? '专注新标签页' : '切换专注' }}</button>
+          <button class="primary" @click="openPage('options.html#packs')">资源包工作台 ↗</button>
         </div>
-
-        <!-- 成员主题选择器 -->
-        <div class="member-selector">
-        <div class="member-grid">
-           <div
-             v-for="member in members"
-             :key="member.name"
-             class="member-item"
-             :class="{ active: selectedMember === member.name }"
-             :style="getMemberItemStyle(member)"
-             @click="changeMemberTheme(member.name)"
-             :title="`切换到 ${member.memberName} 主题`"
-           >
-             <div class="member-content">
-              <img 
-                :src="assetUrl(member.avatar)" 
-                 class="member-avatar"
-                 style="width: 24px; height: 24px; border-radius: 50%;"
-                 draggable="false"
-               />
-               <span class="member-name">{{ member.memberName }}</span>
-             </div>
-           </div>
-         </div>
-      </div>
       </template>
-      <div v-else class="pack-empty">
-        <div class="pack-empty-card">
-          <div class="pack-empty-icon">📦</div>
-          <h3 class="pack-empty-title">尚未安装资源包</h3>
-          <p class="pack-empty-hint">导入本地 .zip 资源包，或在设置页订阅远程资源包源。</p>
-          <el-button type="primary" plain size="small" @click="goToSettings">打开插件设置</el-button>
-        </div>
-      </div>
-
-      <!-- 功能按钮区域 -->
-      <div class="actions">
-        <el-button 
-          type="primary" 
-          size="large" 
-          class="main-action-btn"
-          @click="goToSettings"
-        >
-          插件设置
-        </el-button>
-
-      </div>
+      <template v-else>
+        <p>从一张壁纸开始，或导入资源包，为新标签页换上喜欢的主题。</p>
+        <button class="primary" @click="openPage('options.html#packs')">打开资源包工作台 →</button>
+        <button class="settings-link" @click="openPage('options.html#appearance')">打开设置页</button>
+      </template>
     </div>
-
-    <!-- 底部区域 -->
-    <div class="footer">
-      <el-divider />
-      <div class="footer-content">
-        <span class="copyright">©アイマス</span>
-        <span class="copyright">Version 1.1.0</span>
-      </div>
-    </div>
-  </div>
+  </main>
 </template>
 
-<script>
-import { APP_CONFIG } from '/src/utils/appConfig.js'
-import { usePackView } from '/src/packs/usePackView.js'
-import { hexToRgb, toRgba, storage, notifyNewTab } from '/src/utils/util.js'
+<script setup>
+import { onMounted, ref } from 'vue'
+import { Aim, Collection, Setting } from '@element-plus/icons-vue'
+import { usePackSelection } from '/src/packs/usePackSelection.js'
+import ThemePicker from './ThemePicker.vue'
 
-export default {
-  name: "PopPlugin",
-  setup() {
-    return usePackView();
-  },
-  methods: {
-    hexToRgb,
-    toRgba,
-    
-    // 切换成员主题
-    changeMemberTheme(memberName) {
-      this.selectedMember = memberName;
-      storage.set(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER, memberName);
-      notifyNewTab('THEME_CHANGE', {
-        currentProject: this.currentProject,
-        memberName
-      });
-    },
-    
-    // 跳转到设置页面
-    goToSettings() {
-      if (chrome?.runtime?.openOptionsPage) {
-        try {
-          chrome.runtime.openOptionsPage();
-          if (window?.close) window.close();
-          return;
-        } catch (_) {
-          // 回退到打开 options.html
-        }
-      }
+const { allPacks, hasPacks, currentProject, currentPack, members, selectedMember, backdropStyle,
+  assetUrl, selectTheme, selectPack } = usePackSelection()
+const extension = globalThis.chrome
+const newTabId = ref(null)
 
-      const url = chrome?.runtime?.getURL ? chrome.runtime.getURL('options.html') : 'options.html';
-      if (chrome?.tabs?.create) {
-        try {
-          chrome.tabs.create({ url });
-        } catch (_) {
-          window.open(url, '_blank');
-        }
-      } else {
-        window.open(url, '_blank');
+// 不读取普通网页内容；只判断当前标签是否承载本扩展的新标签页。
+onMounted(async () => {
+  if (!extension?.runtime?.getContexts || !extension.tabs?.query) return
+  try {
+    const [tab] = await extension.tabs.query({ active: true, currentWindow: true })
+    if (tab?.id == null) return
+    const contexts = await extension.runtime.getContexts({ tabIds: [tab.id] })
+    const page = extension.runtime.getURL('newtab.html')
+    if (contexts.some(ctx => ctx.documentUrl?.split('#')[0] === page)) newTabId.value = tab.id
+  } catch {
+    // 旧版浏览器直接打开专注新标签页。
+  }
+})
+
+async function focusMode() {
+  if (newTabId.value != null) {
+    try {
+      const response = await extension.runtime.sendMessage({ type: 'TOGGLE_ZEN', tabId: newTabId.value })
+      if (response?.toggled) {
+        window.close()
+        return
       }
-      
-      if (window?.close) window.close();
-    },
-    
-    // 获取成员项样式
-    getMemberItemStyle(member) {
-      const rgb = this.hexToRgb(member.color);
-      return {
-        borderColor: `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})`,
-        backgroundColor: this.selectedMember === member.name 
-          ? this.toRgba(rgb, 0.2)
-          : 'rgba(255, 255, 255, 0.1)'
-      };
-    }
-  },
-  computed: {
-    
-    currentMemberTheme() {
-      const member = this.members.find(m => m.name === this.selectedMember);
-      if (!member) return { color: '#667eea', bgImage: '' };
-      
-      const { r, g, b } = this.hexToRgb(member.color);
-      return {
-        color: `rgb(${r}, ${g}, ${b})`
-      };
-    },
-    
-    containerStyle() {
-      return { ...this.backdropStyle };
-    },
-    
-    
-    themePreviewStyle() {
-      return {
-        borderColor: this.currentMemberTheme.color
-      };
+    } catch {
+      // 原标签页已关闭时仍可新开。
     }
   }
-};
+  await openPage('newtab.html#zen')
+}
+
+async function openPage(path) {
+  const url = extension?.runtime?.getURL?.(path) ?? path
+  try {
+    if (extension?.tabs?.create) await extension.tabs.create({ url })
+    else window.open(url, '_blank', 'noopener')
+  } catch {
+    window.open(url, '_blank', 'noopener')
+  }
+  window.close()
+}
 </script>
 
 <style scoped>
-/* 标准浏览器插件弹窗尺寸 */
-.popup-container {
-  width: 380px;
-  min-height: 600px;
-  max-height: 700px;
-  background: var(--gradient-bg, linear-gradient(135deg, #667eea 0%, #764ba2 100%));
-  color: #fff;
-  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  position: relative;
+:global(body) { display: block; margin: 0; min-height: 0; }
+:global(#app) { padding: 0; margin: 0; text-align: left; }
+.popup {
+  box-sizing: border-box;
+  width: 340px;
+  padding: 10px;
+  color: #f5faf9;
+  font: 13px/1.6 'Avenir Next', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+  --theme-width: 124px;
 }
-
-/* 背景遮罩层 */
-.popup-container::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.3);
-  z-index: 1;
-}
-
-/* 确保内容在遮罩层之上 */
-.popup-container > * {
-  position: relative;
-  z-index: 2;
-}
-
-
-/* 内容区域 */
-.content { flex: 1; padding: 20px; display: flex; flex-direction: column; gap: 16px; overflow: visible; }
-
-/* 零资源包提示卡片 */
-.pack-empty { display: flex; align-items: center; justify-content: center; padding: 12px 0; }
-.pack-empty-card {
-  width: 100%;
-  padding: 24px 18px;
-  border-radius: 14px;
-  text-align: center;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(12px);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15);
-}
-.pack-empty-icon { font-size: 34px; line-height: 1; margin-bottom: 10px; opacity: 0.85; }
-.pack-empty-title { margin: 0; font-size: 16px; font-weight: 600; color: #fff; }
-.pack-empty-hint { margin: 8px 0 14px; font-size: 12px; line-height: 1.6; color: rgba(255, 255, 255, 0.75); }
-
-/* 当前主题预览区域 */
-.current-theme-section {
-  margin-bottom: 8px;
-}
-
-.theme-preview {
-  position: relative;
-  height: 70px;
-  border-radius: 12px;
-  border: 2px solid;
-  overflow: hidden;
-  background: rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(10px);
-}
-
-
-.theme-overlay {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.3);
-}
-
-.content-wrapper {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.theme-avatar {
-  border: 2px solid rgba(255, 255, 255, 0.8);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-  display: block;
-  flex-shrink: 0;
-}
-
-.theme-name {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  color: #fff;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
-  line-height: 1;
-  white-space: nowrap;
-}
-
-/* 成员选择器区域 */
-.member-selector { margin-bottom: 8px; padding-top: 6px; }
-
-
-
-.member-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; justify-items: stretch; max-height: 330px; overflow: auto; padding-right: 4px; padding-top: 6px; }
-.member-grid::-webkit-scrollbar { width: 6px; }
-.member-grid::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.25); border-radius: 6px; }
-
-.member-item {
-  display: flex;
-  align-items: center;
-  padding: 8px;
-  border-radius: 8px;
-  border: 2px solid;
-  cursor: pointer;
-  transition: all 0.3s ease;
-  background: rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(5px);
-}
-
-.member-content {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-}
-
-.member-item:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2); }
-
-.member-item.active {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-}
-
-.member-avatar {
-  border: 2px solid rgba(255, 255, 255, 0.8);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
-}
-
-.member-name {
-  font-size: 12px;
-  font-weight: 500;
-  color: #fff;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
-  flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* 按钮区域 */
-.actions {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.main-action-btn {
-  width: 100%;
-  height: 44px;
-  font-size: 15px;
-  font-weight: 500;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  border: none;
-  border-radius: 8px;
-  box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
-  transition: all 0.3s ease;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #fff;
-  cursor: pointer;
-  user-select: none;
-}
-
-.main-action-btn:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 16px rgba(102, 126, 234, 0.4);
-  background: linear-gradient(135deg, #5a6fd8 0%, #6b4c93 100%);
-}
-
-
-
-/* 底部样式 */
-.footer {
-  padding: 8px 20px 12px 20px;
-  background: rgba(0, 0, 0, 0.1);
-}
-
-.footer-content {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.6);
-}
-
-
-.copyright {
-  opacity: 0.7;
-}
-
-/* Element Plus 组件样式覆盖 */
-:deep(.el-divider) {
-  border-color: rgba(0, 0, 0, 0.1);
-  margin: 12px 0;
-}
-
-:deep(.el-button) {
-  border-radius: 8px;
-}
-
-:deep(.el-button .el-icon) {
-  margin-right: 6px;
-}
-
-/* 确保按钮内容垂直居中 */
-:deep(.main-action-btn) {
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  cursor: pointer !important;
-  user-select: none !important;
-}
-
-:deep(.main-action-btn .el-icon) {
-  margin-right: 6px;
-  vertical-align: middle;
-  cursor: pointer !important;
-  user-select: none !important;
-}
-
-:deep(.main-action-btn span) {
-  cursor: pointer !important;
-  user-select: none !important;
-}
-
-:deep(.el-card__body) {
+.panel {
   padding: 16px;
+  border: 1px solid #ffffff36;
+  border-radius: 20px;
+  background: linear-gradient(145deg, #1c3942de, #101e2deb);
+  box-shadow: inset 0 1px #ffffff18, 0 4px 16px #0002;
+  backdrop-filter: blur(20px);
 }
-
-
-/* 解决Edge浏览器插件弹窗背景黑色问题 */
-:global(html, body) {
-  margin: 0 !important;
-  padding: 0 !important;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%) !important;
-}
-
-:global(#app) {
-  margin: 0 !important;
-  padding: 0 !important;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%) !important;
-}
+header, .pack, .caption, .actions, button { display: flex; align-items: center; gap: 8px; }
+header { margin-bottom: 16px; }
+.mark { padding: 6px; background: #aff3dd; color: #153930; font-size: 19px; border-radius: 10px; }
+strong { font: 700 22px Georgia, serif; }
+p { color: #d3e0e3; margin: 0 0 18px; line-height: 1.8; }
+.pack, .caption { justify-content: space-between; font-size: 12px; color: #cedcde; }
+select { width: 202px; padding: 8px; border: 1px solid #ffffff30; border-radius: 9px; color: white; background: #ffffff0f; cursor: pointer; }
+option { color: white; background: #182e38; }
+.caption { margin: 14px 3px 5px; }
+.actions { padding-top: 14px; margin-top: 12px; border-top: 1px solid #ffffff24; }
+button { flex: 1; justify-content: center; padding: 10px 6px; color: inherit; font: inherit; background: #ffffff14; border: 1px solid #ffffff24; border-radius: 11px; cursor: pointer; }
+button:hover { background: #ffffff24; }
+.settings-link { background: transparent; border-color: transparent; color: #cbede6; }
+header .settings-link { padding: 4px; margin-left: auto; flex: none; }
+.panel > button { width: 100%; }
+.panel > .settings-link { margin-top: 6px; padding: 6px; }
+.primary { color: #113b31; background: #aff3dd; font-weight: 650; }
+.primary:hover { background: #d3fff1; }
 </style>

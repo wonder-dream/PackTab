@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { APP_CONFIG } from '../src/utils/appConfig.js';
 import {
   BOOKMARKS_KEY,
@@ -22,6 +22,7 @@ import {
 import {
   SEARCH_HISTORY_KEY,
   MAX_SEARCH_HISTORY,
+  readSearchHistoryStrict,
   loadSearchHistory,
   addSearchHistory,
   removeSearchHistoryItem,
@@ -277,12 +278,16 @@ describe('searchHistoryStore', () => {
     expect(localStorage.getItem(SEARCH_HISTORY_KEY)).toBeNull();
   });
 
-  it('falls back gracefully on corrupted JSON', () => {
-    localStorage.setItem(SEARCH_HISTORY_KEY, '{corrupted-json');
+  it.each(['{corrupted-json', '{}'])('preserves invalid history: %s', (raw) => {
+    localStorage.setItem(SEARCH_HISTORY_KEY, raw);
+    expect(readSearchHistoryStrict().ok).toBe(false);
     expect(loadSearchHistory()).toEqual([]);
-
-    const list = addSearchHistory('recovered');
-    expect(list).toEqual(['recovered']);
+    expect(addSearchHistory('new')).toEqual([]);
+    expect(localStorage.getItem(SEARCH_HISTORY_KEY)).toBe(raw);
+    expect(removeSearchHistoryItem('old')).toEqual([]);
+    expect(localStorage.getItem(SEARCH_HISTORY_KEY)).toBe(raw);
+    expect(clearSearchHistory()).toEqual([]);
+    expect(localStorage.getItem(SEARCH_HISTORY_KEY)).toBe(raw);
   });
 });
 
@@ -332,6 +337,57 @@ describe('backupStore export / import', () => {
     expect(loadTodos()).toHaveLength(2);
     expect(loadTodos().filter((t) => t.completed)).toHaveLength(1);
     expect(loadSearchHistory()).toEqual(['vitest', 'vue']);
+  });
+
+  it.each([
+    [BOOKMARKS_KEY, /书签.*损坏/],
+    [TODOS_KEY, /待办.*损坏/],
+    [SEARCH_HISTORY_KEY, /搜索历史.*损坏/]
+  ])('refuses to export corrupted %s', (key, message) => {
+    localStorage.setItem(key, '{broken');
+    expect(() => exportUserBackup()).toThrow(message);
+    expect(localStorage.getItem(key)).toBe('{broken');
+  });
+
+  it('rolls back settings, project and raw data after a late QuotaExceededError', async () => {
+    const store = localStorage;
+    const projectKey = APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT;
+    const original = new Map([
+      ['userName', '原名'],
+      ['defaultSearchEngine', null],
+      [projectKey, 'old'],
+      [BOOKMARKS_KEY, '[ { "url": "https://old.com" } ]'],
+      [TODOS_KEY, '[{"text":"原任务"}]'],
+      [SEARCH_HISTORY_KEY, '["old"]']
+    ]);
+    for (const [key, value] of original) {
+      if (value !== null) store.setItem(key, value);
+    }
+    const written = [];
+    vi.stubGlobal('localStorage', {
+      getItem: store.getItem.bind(store),
+      removeItem: store.removeItem.bind(store),
+      setItem(key, value) {
+        if (key === SEARCH_HISTORY_KEY && value !== original.get(key)) {
+          throw new DOMException('quota exceeded', 'QuotaExceededError');
+        }
+        store.setItem(key, value);
+        written.push(key);
+      }
+    });
+    try {
+      const result = await importUserBackup({
+        schemaVersion: 1,
+        settings: { userName: '新名', defaultSearchEngine: 'baidu' },
+        currentProject: 'new', bookmarks: [], todos: [], searchHistory: ['new']
+      });
+      expect(result.ok).toBe(false);
+      expect(result.error).toMatch(/^恢复失败，已回滚原始数据: /);
+      expect(written).toEqual(expect.arrayContaining(['userName', projectKey, BOOKMARKS_KEY, TODOS_KEY]));
+      for (const [key, value] of original) expect(store.getItem(key)).toBe(value);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('can exclude the custom background from export', () => {

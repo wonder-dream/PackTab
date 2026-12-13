@@ -328,7 +328,11 @@ export default {
       const keyword = String(rawKeyword !== undefined ? rawKeyword : this.keyword).trim();
       if (!keyword) return;
 
-      this.history = addSearchHistory(keyword);
+      try {
+        this.history = addSearchHistory(keyword);
+      } catch (_) {
+        // 本地存储不可用时仍正常打开搜索结果。
+      }
       const engine = this.currentEngineDef;
       const url = engine.urlTemplate
         ? engine.urlTemplate.replace('%keyword%', encodeURIComponent(keyword))

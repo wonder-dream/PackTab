@@ -129,7 +129,7 @@
     <el-dialog
       v-model="dialogVisible"
       :title="isNewPack ? '新建资源包' : '编辑资源包'"
-      width="880px"
+      width="min(880px, 94vw)"
       class="pack-dialog"
       :append-to-body="false"
       :close-on-click-modal="false"
@@ -360,6 +360,8 @@ const INDEX_URL_KEY = 'packStudio.lastIndexUrl';
 
 export default {
   name: 'PackStudio',
+  props: { activeProject: String },
+  emits: ['selected'],
   data() {
     return {
       packs: [],
@@ -387,6 +389,9 @@ export default {
     };
   },
   watch: {
+    activeProject(value) {
+      if (value !== undefined) this.currentProject = value;
+    },
     indexUrl(value) {
       this.remoteIndex = null;
       this.indexError = '';
@@ -538,8 +543,8 @@ export default {
     async refreshPacks() {
       this.brokenImageUrls = {};
       this.packs = this.registry.getAllPacks();
-      this.currentProject = storage.getString(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT)
-        || APP_CONFIG.DEFAULTS.CURRENT_PROJECT;
+      this.currentProject = this.activeProject ?? storage.getString(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT)
+        ?? APP_CONFIG.DEFAULTS.CURRENT_PROJECT;
       await this.syncAssets();
       await this.refreshStorageUsage();
     },
@@ -613,6 +618,7 @@ export default {
       storage.set(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT, pack.id);
       if (defaultTheme) storage.set(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER, defaultTheme.id);
       this.currentProject = pack.id;
+      this.$emit('selected', pack.id, defaultTheme?.id);
       notifyNewTab('PROJECT_CHANGE', {
         currentProject: pack.id,
         memberName: defaultTheme?.id
@@ -642,6 +648,7 @@ export default {
         '删除资源包',
         { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
       ).then(async () => {
+        const wasActive = this.currentProject === pack.id;
         const result = await this.registry.removeCustomPack(pack.id);
         if (!result.ok) {
           this.$message.error(result.reason || '删除失败');
@@ -651,7 +658,9 @@ export default {
         // removeCustomPack 在通知订阅者之后才清理资产，此处再刷新一次占用统计。
         await this.refreshStorageUsage();
 
-        if (this.currentProject === pack.id) {
+        // 删除通知会先更新父页面的 activeProject，不能再靠当前高亮判断被删包。
+        const saved = storage.getString(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT);
+        if (saved === pack.id || (!saved && wasActive)) {
           const fallback = this.registry.getPackById(APP_CONFIG.DEFAULTS.CURRENT_PROJECT)
             || this.registry.getDefaultPack();
           if (fallback) {
@@ -659,10 +668,17 @@ export default {
             storage.set(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT, fallback.id);
             if (theme) storage.set(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER, theme.id);
             this.currentProject = fallback.id;
+            this.$emit('selected', fallback.id, theme?.id);
             notifyNewTab('PROJECT_CHANGE', {
               currentProject: fallback.id,
               memberName: theme?.id
             });
+          } else {
+            storage.remove(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT);
+            storage.remove(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER);
+            this.currentProject = '';
+            this.$emit('selected', '');
+            notifyNewTab('PROJECT_CHANGE', { currentProject: '' });
           }
         }
 
@@ -970,7 +986,7 @@ export default {
 
 .pack-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -1120,7 +1136,7 @@ export default {
 
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: 0 18px;
 }
 

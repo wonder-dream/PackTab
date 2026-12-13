@@ -1,17 +1,18 @@
 import { APP_CONFIG } from './appConfig.js';
 import {
+  BOOKMARKS_KEY,
   MAX_BOOKMARKS,
   getWebsiteIcon,
-  loadBookmarks,
+  readBookmarksStrict,
   normalizeBookmarkUrl,
-  saveBookmarks,
   withBookmarkLock
 } from './bookmarkStore.js';
-import { MAX_TODOS, loadTodos, saveTodos, withTodoLock } from './todoStore.js';
+import { MAX_TODOS, TODOS_KEY, readTodosStrict, withTodoLock } from './todoStore.js';
 import {
   MAX_SEARCH_HISTORY,
   SEARCH_HISTORY_KEY,
-  loadSearchHistory
+  readSearchHistoryStrict,
+  withSearchHistoryLock
 } from './searchHistoryStore.js';
 
 export const BACKUP_SCHEMA_VERSION = 1;
@@ -20,6 +21,13 @@ const isPlainObject = (value) =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 export function exportUserBackup({ includeCustomBg = true } = {}) {
+  const bookmarks = readBookmarksStrict();
+  if (!bookmarks.ok) throw new Error('书签数据已损坏，请修复后再导出');
+  const todos = readTodosStrict();
+  if (!todos.ok) throw new Error('待办数据已损坏，请修复后再导出');
+  const history = readSearchHistoryStrict();
+  if (!history.ok) throw new Error('搜索历史数据已损坏，请修复后再导出');
+
   const settings = {};
   for (const key of APP_CONFIG.RESETTABLE_SETTING_KEYS) {
     if (!includeCustomBg && key === APP_CONFIG.STORAGE_KEYS.CUSTOM_BG_URL) continue;
@@ -33,9 +41,9 @@ export function exportUserBackup({ includeCustomBg = true } = {}) {
     exportedAt: new Date().toISOString(),
     settings,
     currentProject: localStorage.getItem(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT),
-    bookmarks: loadBookmarks(),
-    todos: loadTodos(),
-    searchHistory: loadSearchHistory()
+    bookmarks: bookmarks.bookmarks,
+    todos: todos.todos,
+    searchHistory: history.history
   };
 }
 
@@ -123,53 +131,78 @@ export async function importUserBackup(rawInput) {
     }
   }
 
-  // 校验全部通过后才开始写入，避免半途失败破坏现有数据
+  try {
+    const { writes, summary } = prepareImport(data);
+    // 固定加锁顺序，快照、写入和回滚均在同一临界区内完成。
+    return await withBookmarkLock(() => withTodoLock(() => withSearchHistoryLock(() =>
+      commitImport(writes, summary)
+    )));
+  } catch (error) {
+    return { ok: false, error: `恢复失败，未写入数据: ${error.message}` };
+  }
+}
+
+function prepareImport(data) {
+  const writes = new Map();
   const allowedSettings = new Set(APP_CONFIG.RESETTABLE_SETTING_KEYS);
-  let settingsCount = 0;
-  if (isPlainObject(data.settings)) {
-    for (const [key, value] of Object.entries(data.settings)) {
-      if (!allowedSettings.has(key)) continue;
-      if (value === null || value === undefined || typeof value === 'object') continue;
-      localStorage.setItem(key, String(value));
-      settingsCount += 1;
-    }
+  for (const [key, value] of Object.entries(data.settings ?? {})) {
+    if (!allowedSettings.has(key)) continue;
+    if (value === null || value === undefined || typeof value === 'object') continue;
+    writes.set(key, String(value));
   }
-
+  const summary = { settingsCount: writes.size, bookmarksCount: 0, todosCount: 0, searchHistoryCount: 0 };
   if (typeof data.currentProject === 'string') {
-    localStorage.setItem(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT, data.currentProject);
+    writes.set(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT, data.currentProject);
   }
-
-  let bookmarksCount = 0;
   if (Array.isArray(data.bookmarks)) {
-    const normalized = normalizeImportedBookmarks(data.bookmarks);
-    await withBookmarkLock(async () => {
-      saveBookmarks(normalized);
-    });
-    bookmarksCount = normalized.length;
+    const bookmarks = normalizeImportedBookmarks(data.bookmarks);
+    writes.set(BOOKMARKS_KEY, JSON.stringify(bookmarks));
+    summary.bookmarksCount = bookmarks.length;
   }
-
-  let todosCount = 0;
   if (Array.isArray(data.todos)) {
-    const normalized = normalizeImportedTodos(data.todos);
-    await withTodoLock(async () => {
-      saveTodos(normalized);
-    });
-    todosCount = normalized.length;
+    const todos = normalizeImportedTodos(data.todos);
+    writes.set(TODOS_KEY, JSON.stringify(todos));
+    summary.todosCount = todos.length;
   }
-
-  let searchHistoryCount = 0;
   if (Array.isArray(data.searchHistory)) {
-    const normalized = data.searchHistory
+    const history = data.searchHistory
       .filter((item) => typeof item === 'string')
       .map((item) => item.trim())
       .filter(Boolean)
       .slice(0, MAX_SEARCH_HISTORY);
-    localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(normalized));
-    searchHistoryCount = normalized.length;
+    writes.set(SEARCH_HISTORY_KEY, JSON.stringify(history));
+    summary.searchHistoryCount = history.length;
   }
+  return { writes, summary };
+}
 
-  return {
-    ok: true,
-    summary: { settingsCount, bookmarksCount, todosCount, searchHistoryCount }
-  };
+function commitImport(writes, summary) {
+  const snapshot = new Map();
+  for (const key of writes.keys()) snapshot.set(key, localStorage.getItem(key));
+
+  const written = [];
+  try {
+    for (const [key, value] of writes) {
+      localStorage.setItem(key, value);
+      written.push(key);
+    }
+    return { ok: true, summary };
+  } catch (error) {
+    // 逆序撤销成功的写入，依次回到此前未超出配额的状态。
+    const failed = [];
+    for (const key of written.reverse()) {
+      const original = snapshot.get(key);
+      try {
+        if (original === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, original);
+      } catch (_) {
+        failed.push(key);
+      }
+    }
+    const reason = error.name === 'QuotaExceededError' ? '本地存储空间不足' : error.message;
+    if (failed.length) {
+      return { ok: false, error: `恢复失败，部分数据未能回滚（${failed.join('、')}）: ${reason}` };
+    }
+    return { ok: false, error: `恢复失败，已回滚原始数据: ${reason}` };
+  }
 }

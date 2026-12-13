@@ -41,7 +41,7 @@
           <button
             type="button"
             class="add-btn"
-            :disabled="!draft.trim()"
+            :disabled="submitting || !draft.trim()"
             title="添加"
             @click="submitTodo"
           >
@@ -91,6 +91,7 @@
 </template>
 
 <script>
+import { ElMessage } from 'element-plus';
 import {
   TODOS_KEY,
   loadTodos,
@@ -110,6 +111,7 @@ export default {
     return {
       todos: [],
       draft: '',
+      submitting: false,
       expanded: false
     };
   },
@@ -157,11 +159,24 @@ export default {
       this.submitTodo();
     },
     async submitTodo() {
-      const text = this.draft.trim();
-      if (!text) return;
-      this.draft = '';
-      const result = await addTodo(text);
-      if (Array.isArray(result.todos)) this.todos = result.todos;
+      const draft = this.draft;
+      if (!draft.trim() || this.submitting) return;
+      this.submitting = true;
+      try {
+        const result = await addTodo(draft);
+        if (result?.added) {
+          this.todos = result.todos;
+          if (this.draft === draft) this.draft = '';
+        } else {
+          ElMessage.warning(result?.reason === 'limit_reached'
+            ? '待办已达上限，请先清理部分任务'
+            : '待办添加失败，请检查本地数据');
+        }
+      } catch (_) {
+        ElMessage.warning('待办保存失败，请检查本地存储空间');
+      } finally {
+        this.submitting = false;
+      }
       this.$nextTick(() => this.$refs.input?.focus());
     },
     async toggle(id) {

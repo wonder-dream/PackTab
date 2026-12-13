@@ -1,1125 +1,469 @@
 <template>
-  <div class="options-container" :style="containerStyle">
-    <!-- 头部区域 -->
-    <div class="header" :style="headerStyle">
-      <div class="logo-section">
-        <img 
-          v-if="currentPack?.assets?.logo"
-          :src="assetUrl(currentPack?.assets.logo)"
-          :alt="APP_NAME" 
-          class="logo"
-          draggable="false"
-        />
-        <h1 class="title">插件设置</h1>
-      </div>
-      <el-divider />
-    </div>
+  <div class="settings">
+    <div class="scenery" :style="backdropStyle" aria-hidden="true"></div>
+    <div class="shell">
+      <aside class="glass">
+        <div class="brand"><el-icon><Collection /></el-icon> PackTab</div>
+        <nav aria-label="设置分类">
+          <a v-for="tab in tabs" :key="tab.id" :href="`#${tab.id}`" :aria-current="active.id === tab.id ? 'page' : undefined">
+            <el-icon><component :is="tab.icon" /></el-icon>{{ tab.label }}
+          </a>
+        </nav>
+      </aside>
 
-    <!-- 主要内容区域 -->
-    <div class="content">
-      <!-- 主题设置区域 -->
-      <el-card class="settings-card" shadow="hover">
-        <template #header>
-          <div class="card-header">
-            <span>主题设置</span>
-          </div>
-        </template>
-        
-        <!-- 当前主题预览 -->
-        <div v-if="allPacks.length" class="current-theme-section">
-          <div class="theme-preview" :style="themePreviewStyle">
-            <div class="theme-overlay">
-              <div class="content-wrapper">
-                <img 
-                  :src="assetUrl(currentTheme?.avatar)" 
-                  class="theme-avatar"
-                  draggable="false"
-                />
-                <h4 class="theme-name">{{ getMemberDisplayName(selectedMember) }}</h4>
+      <main>
+        <header>
+          <div><small>PACKTAB &nbsp; / &nbsp; 设置中心</small><h1>{{ active.label }}</h1></div>
+          <span v-if="['appearance', 'layout'].includes(active.id)" class="status">自动保存</span>
+        </header>
+        <template v-if="active.id === 'appearance'">
+          <section class="glass">
+            <template v-if="hasPacks">
+              <div class="row">
+                <h2><label for="pack-select">当前资源包</label></h2>
+                <select id="pack-select" :value="currentProject" @change="selectPack($event.target.value)">
+                  <option v-for="pack in allPacks" :key="pack.id" :value="pack.id">{{ pack.name }}</option>
+                </select>
+              </div>
+              <ThemePicker :members="members" :selected="selectedMember" :asset-url="assetUrl" @select="selectTheme" />
+            </template>
+            <div v-else class="row">
+              <div><h2>使用默认背景</h2><p>还没有资源包。新建或导入一个包，即可切换角色主题。</p></div>
+              <a class="action primary" href="#packs">打开资源包工作台 →</a>
+            </div>
+          </section>
+
+          <section class="glass">
+            <div class="row">
+              <div><h2>自定义壁纸</h2><p>可拖入图片，最大 {{ upload.MAX_FILE_SIZE / 1024 / 1024 }} MB。自定义壁纸优先于主题。</p></div>
+              <div class="actions">
+                <input ref="imageInput" type="file" accept="image/*" hidden @change="pickWallpaper" />
+                <button v-if="settings.customBgUrl" class="action" @click="clearWallpaper">清除</button>
+                <button class="action primary" @click="imageInput.click()">{{ settings.customBgUrl ? '更换' : '上传' }}壁纸</button>
               </div>
             </div>
-          </div>
-        </div>
-        <div v-else class="current-theme-section">
-          <div class="theme-empty-card">
-            <div class="theme-empty-icon">🎨</div>
-            <h4 class="theme-empty-title">当前未安装资源包</h4>
-            <p class="theme-empty-hint">可在下方「资源包工作台」新建、导入 .zip 或订阅远程源。</p>
-          </div>
-        </div>
+            <div class="preview" @dragover.prevent @drop.prevent="setWallpaper($event.dataTransfer.files[0])">
+              <div class="picture" :style="previewStyle"></div>
+              <div class="shade" :style="{ opacity: settings.bgDimOpacity }"></div>
+              <span>12:30</span><small>背景预览</small>
+            </div>
+            <label class="row slider">
+              背景压暗遮罩
+              <input type="range" min="0" max="70" step="5" :value="Math.round(settings.bgDimOpacity * 100)"
+                @input="save(keys.BG_DIM_OPACITY, $event.target.valueAsNumber / 100)" />
+              <output>{{ Math.round(settings.bgDimOpacity * 100) }}%</output>
+            </label>
+            <label class="row slider">
+              背景模糊度
+              <input type="range" min="0" max="20" step="1" :value="settings.bgBlurPx"
+                @input="save(keys.BG_BLUR_PX, $event.target.valueAsNumber)" />
+              <output>{{ settings.bgBlurPx }}px</output>
+            </label>
+            <div class="row">樱花飘落特效
+              <el-switch aria-label="樱花飘落特效" :model-value="settings.showSakura" @change="save(keys.SHOW_SAKURA, $event)" />
+            </div>
+          </section>
+        </template>
 
-        <!-- 成员主题选择器 -->
-        <div v-if="members.length" class="member-selector">
-          <div class="member-grid">
-            <div
-              v-for="member in members"
-              :key="member.name"
-              class="member-item"
-              :class="{ active: selectedMember === member.name }"
-              :style="getMemberItemStyle(member)"
-              @click="changeMemberTheme(member.name)"
-              :title="`切换到 ${member.memberName} 主题`"
-            >
-              <div class="member-content">
-                <img 
-                  :src="assetUrl(member.avatar)" 
-                  class="member-avatar"
-                  draggable="false"
-                />
-                <span class="member-name">{{ member.memberName }}</span>
+        <template v-if="active.id === 'layout'">
+          <section v-for="group in groups" :key="group.title" class="glass">
+            <h2>{{ group.title }}</h2>
+            <fieldset v-if="group.layouts">
+              <legend>快捷方式布局</legend>
+              <div class="layouts">
+                <label v-for="layout in QUICK_LINKS_LAYOUTS" :key="layout.name" :title="layout.description">
+                  <input type="radio" name="layout" :value="layout.name" :checked="settings.quickLinksLayout === layout.name"
+                    @change="chooseLayout(layout.name)" />
+                  <span class="mini" :class="layout.name" aria-hidden="true"><i v-for="n in 9" :key="n"></i></span>
+                  {{ layout.displayName }}
+                </label>
+              </div>
+            </fieldset>
+            <div v-for="item in group.fields" :key="item.key" class="row">
+              <label :for="item.key">{{ item.label }}</label>
+              <select v-if="item.options" :id="item.key" :value="settings[item.key]" @change="save(item.key, $event.target.value)">
+                <option v-for="option in item.options" :key="option.name" :value="option.name">{{ option.displayName }}</option>
+              </select>
+              <input v-else-if="item.placeholder" :id="item.key" type="text" :placeholder="item.placeholder" :value="settings[item.key]"
+                @change="save(item.key, $event.target.value.trim())" @keydown.enter="!$event.isComposing && $event.target.blur()" />
+              <el-switch v-else :id="item.key" :aria-label="item.label" :model-value="settings[item.key]" @change="save(item.key, $event)" />
+            </div>
+          </section>
+        </template>
+
+        <PackStudio v-show="active.id === 'packs'" :active-project="currentProject" @selected="syncSelection" />
+
+        <template v-if="active.id === 'backup'">
+          <section class="glass">
+            <h2>数据备份</h2>
+            <p>备份设置、书签、待办和搜索历史。资源包请在工作台单独导出。</p>
+            <div class="row">
+              <label><input v-model="includeCustomBg" type="checkbox" /> 包含自定义壁纸</label>
+              <div class="actions">
+                <button class="action primary" :disabled="restoring" @click="downloadBackup">导出备份</button>
+                <input ref="backupInput" type="file" accept=".json,application/json" hidden @change="restoreBackup" />
+                <button class="action" :disabled="restoring" @click="backupInput.click()">导入恢复</button>
               </div>
             </div>
-          </div>
-        </div>
-      </el-card>
-
-      <!-- 资源包工作台 -->
-      <PackStudio :packs="allPacks" :current-project="currentProject" @selected="syncExternalProjectAndMember" />
-
-      <!-- 页面组件设置区域 -->
-      <el-card class="settings-card" shadow="hover">
-        <template #header>
-          <div class="card-header">
-            <span>页面组件设置</span>
-          </div>
-        </template>
-        
-        <div class="setting-item">
-          <label class="setting-label">显示时间</label>
-          <el-switch v-model="showTimeDisplay" @change="handleTimeDisplayChange" />
-        </div>
-
-        <div class="setting-item">
-          <label class="setting-label">显示搜索框</label>
-          <el-switch v-model="showSearchBox" @change="handleSearchBoxChange" />
-        </div>
-
-        <div class="setting-item">
-          <label class="setting-label">显示底部书签栏</label>
-          <el-switch v-model="showBottomBookmarkBar" @change="handleBottomBookmarkBarChange" />
-        </div>
-
-        <div class="setting-item">
-          <label class="setting-label">显示工具箱</label>
-          <el-switch v-model="showToolbarButton" @change="handleToolbarButtonChange" />
-        </div>
-
-        <div class="setting-item">
-          <label class="setting-label">樱花飘落</label>
-          <el-switch v-model="showSakura" @change="handleSakuraChange" />
-        </div>
-
-        <div class="setting-item">
-          <label class="setting-label">搜索框大小</label>
-          <el-select v-model="searchBoxSize" placeholder="选择搜索框大小" style="width: 200px" @change="handleSearchBoxSizeChange">
-            <el-option
-              v-for="size in searchBoxSizes"
-              :key="size.name"
-              :label="size.displayName"
-              :value="size.name"
-            >
-              <span style="float: left">{{ size.displayName }}</span>
-              <span style="float: right; color: #8492a6; font-size: 13px">{{ size.description }}</span>
-            </el-option>
-          </el-select>
-        </div>
-      </el-card>
-
-      <!-- 功能设置区域 -->
-      <el-card class="settings-card" shadow="hover">
-        <template #header>
-          <div class="card-header">
-            <span>功能设置</span>
-          </div>
-        </template>
-        
-        <div class="setting-item">
-          <label class="setting-label">默认搜索引擎</label>
-          <el-select v-model="defaultSearchEngine" placeholder="选择默认搜索引擎" style="width: 200px">
-            <el-option
-              v-for="engine in searchEngines"
-              :key="engine.name"
-              :label="engine.displayName"
-              :value="engine.name"
-            />
-          </el-select>
-        </div>
-
-        <!-- 自定义背景图设置 -->
-        <div class="setting-item">
-          <label class="setting-label">自定义背景图</label>
-          <div class="custom-bg-container">
-            <!-- 上传区域或预览区域 -->
-            <el-upload
-              v-if="!customBgUrl"
-              class="bg-uploader"
-              :show-file-list="false"
-              :before-upload="beforeBgUpload"
-              :http-request="handleBgUpload"
-              accept="image/*"
-              drag
-            >
-              <div class="upload-content">
-                <el-icon class="bg-uploader-icon"><Plus /></el-icon>
-                <div class="upload-text">选择图片</div>
-                <div class="upload-hint">支持 JPG、PNG 等格式，最大 4MB</div>
-              </div>
-            </el-upload>
-            
-            <!-- 当前背景图预览 -->
-            <div v-else class="bg-preview-container">
-              <div class="bg-preview">
-                <img :src="customBgUrl" alt="自定义背景图" class="bg-preview-image" />
-              </div>
-              <div class="bg-actions">
-                <el-button size="small" @click="removeCustomBg">删除</el-button>
-                <el-button size="small" @click="changeCustomBg">更换</el-button>
-              </div>
+            <p v-if="summary" role="status">{{ summary }}</p>
+            <div class="row">
+              <div><strong>重置外观与布局设置</strong><p>清除自定义壁纸，保留书签、待办、搜索历史、阅读记录、本地图库与资源包。</p></div>
+              <button class="action danger" :disabled="restoring" @click="resetSettings">重置设置</button>
             </div>
-          </div>
-        </div>
-
-      </el-card>
-
-      <!-- 关于信息区域 -->
-      <el-card class="settings-card" shadow="hover">
-        <template #header>
-          <div class="card-header">
-            <span>关于</span>
-          </div>
+          </section>
+          <section class="glass">
+            <h2>快捷键速查</h2>
+            <div v-for="[shortcut, description] in shortcuts" :key="shortcut" class="row">{{ description }}<kbd>{{ shortcut }}</kbd></div>
+          </section>
+          <section class="glass row">
+            <h2>关于 PackTab <small>v{{ APP_CONFIG.VERSION }}</small></h2>
+            <a :href="`mailto:${APP_CONFIG.CONTACT_EMAIL}`">{{ APP_CONFIG.CONTACT_EMAIL }}</a>
+          </section>
         </template>
-        
-        <div class="about-content">
-          <p><strong>插件名称：</strong>{{ APP_NAME }}</p>
-          <p><strong>版本：</strong>{{ APP_CONFIG.VERSION }}</p>
-            <p>如有问题反馈或功能建议，欢迎发送邮件至：<a :href="`mailto:${APP_CONFIG.CONTACT_EMAIL}`" style="color: #409EFF; text-decoration: none;">{{ APP_CONFIG.CONTACT_EMAIL }}</a></p>
-        </div>
-      </el-card>
-    </div>
-
-    <!-- 底部操作区域 -->
-    <div class="footer">
-      <el-divider />
-      <div class="footer-actions">
-        <el-button @click="resetSettings">重置设置</el-button>
-        <el-button type="primary" @click="saveSettings">保存设置</el-button>
-      </div>
+      </main>
     </div>
   </div>
 </template>
 
-<script>
-import { APP_CONFIG, searchEngines, searchBoxSizes } from '/src/utils/appConfig.js'
-import { usePackView } from '/src/packs/usePackView.js'
-import { resolveCapabilities } from '/src/framework/index'
-import {
-  storage,
-  notifyNewTab,
-  parseBooleanSetting,
-  hexToRgb,
-  toRgba,
-  getDefaultMemberByProject,
-  normalizeProject
-} from '/src/utils/util.js'
-import { Plus} from '@element-plus/icons-vue'
+<script setup>
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Box, Collection, Grid, Picture, FolderOpened } from '@element-plus/icons-vue'
 import PackStudio from '/components/PackStudio.vue'
+import ThemePicker from '/components/ThemePicker.vue'
+import { usePackSelection } from '/src/packs/usePackSelection.js'
+import { resolveCapabilities } from '/src/framework/index'
+import { APP_CONFIG, QUICK_LINKS_LAYOUTS, searchBoxSizes, searchEngines } from '/src/utils/appConfig.js'
+import { exportUserBackup, importUserBackup } from '/src/utils/backupStore.js'
+import { notifyNewTab, parseBooleanSetting, storage } from '/src/utils/util.js'
 
-export default {
-  name: "Options",
-  components: {
-    Plus,
-    PackStudio,
-  },
-  setup() {
-    return usePackView();
-  },
-  data() {
-    return {
-      defaultSearchEngine: storage.get(APP_CONFIG.STORAGE_KEYS.DEFAULT_SEARCH_ENGINE) || APP_CONFIG.DEFAULTS.SEARCH_ENGINE,
-      customBgUrl: storage.get(APP_CONFIG.STORAGE_KEYS.CUSTOM_BG_URL) || null,
-      showTimeDisplay: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_TIME_DISPLAY), APP_CONFIG.DEFAULTS.SHOW_TIME_DISPLAY),
-      showSearchBox: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_SEARCH_BOX), APP_CONFIG.DEFAULTS.SHOW_SEARCH_BOX),
-      searchBoxSize: storage.get(APP_CONFIG.STORAGE_KEYS.SEARCH_BOX_SIZE) || APP_CONFIG.DEFAULTS.SEARCH_BOX_SIZE,
-      showBottomBookmarkBar: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_BOTTOM_BOOKMARK_BAR), APP_CONFIG.DEFAULTS.SHOW_BOTTOM_BOOKMARK_BAR),
-      showToolbarButton: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_TOOLBAR_BUTTON), APP_CONFIG.DEFAULTS.SHOW_TOOLBAR_BUTTON),
-      showSakura: false,
-      optionsStorageListener: null,
-      optionsChromeStorageListener: null
-    };
-  },
-  watch: {
-    currentPack: {
-      immediate: true,
-      handler(pack) {
-        const defaultOn = resolveCapabilities(pack).effects.defaultEffect === 'sakura';
-        this.showSakura = parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_SAKURA), defaultOn);
-      }
-    }
-  },
-  methods: {
-    // 解析布尔设置
-    parseBooleanSetting,
-    
-    // 处理时间显示开关变更
-    handleTimeDisplayChange(value) {
-      // 立即保存到本地存储
-      storage.set(APP_CONFIG.STORAGE_KEYS.SHOW_TIME_DISPLAY, value);
-      // 立即通知新标签页
-      notifyNewTab('SETTINGS_CHANGE', { 
-        showTimeDisplay: value
-      });
-    },
-    
-    // 处理搜索框开关变更
-    handleSearchBoxChange(value) {
-      // 立即保存到本地存储
-      storage.set(APP_CONFIG.STORAGE_KEYS.SHOW_SEARCH_BOX, value);
-      // 立即通知新标签页
-      notifyNewTab('SETTINGS_CHANGE', { 
-        showSearchBox: value
-      });
-    },
-    
-    // 处理搜索框大小变更
-    handleSearchBoxSizeChange(value) {
-      // 立即保存到本地存储
-      storage.set(APP_CONFIG.STORAGE_KEYS.SEARCH_BOX_SIZE, value);
-      // 立即通知新标签页
-      notifyNewTab('SETTINGS_CHANGE', { 
-        searchBoxSize: value
-      });
-    },
-    
-    // 处理底部书签栏显示变更
-    handleBottomBookmarkBarChange(value) {
-      // 立即保存到本地存储
-      storage.set(APP_CONFIG.STORAGE_KEYS.SHOW_BOTTOM_BOOKMARK_BAR, value);
-      // 立即通知新标签页
-      notifyNewTab('SETTINGS_CHANGE', { 
-        showBottomBookmarkBar: value
-      });
-    },
+const { STORAGE_KEYS: keys, DEFAULTS: defaults, UPLOAD: upload } = APP_CONFIG
+const { allPacks, hasPacks, currentProject, currentPack, selectedMember, members, assetUrl,
+  backdropStyle, syncSelection, selectPack, selectTheme } = usePackSelection()
+const tabs = [
+  { id: 'appearance', label: '外观与背景', icon: Picture },
+  { id: 'layout', label: '布局与组件', icon: Grid },
+  { id: 'packs', label: '资源包工作台', icon: Box },
+  { id: 'backup', label: '数据备份与关于', icon: FolderOpened }
+]
+const active = shallowRef(tabs[0])
+function readTab() {
+  active.value = tabs.find(tab => tab.id === location.hash.slice(1)) || tabs[0]
+  window.scrollTo(0, 0)
+  requestAnimationFrame(() => document.querySelector('nav [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }))
+}
+const groups = [
+  { title: '时钟与问候', fields: [
+    { key: keys.SHOW_TIME_DISPLAY, label: '显示时钟' },
+    { key: keys.CLOCK_24H, label: '24 小时制' },
+    { key: keys.CLOCK_SHOW_SECONDS, label: '显示秒数' },
+    { key: keys.SHOW_GREETING, label: '显示时段问候' },
+    { key: keys.USER_NAME, label: '昵称', placeholder: '希望怎么称呼你？' }
+  ] },
+  { title: '搜索栏', fields: [
+    { key: keys.SHOW_SEARCH_BOX, label: '显示搜索框' },
+    { key: keys.DEFAULT_SEARCH_ENGINE, label: '默认搜索引擎', options: searchEngines },
+    { key: keys.SEARCH_BOX_SIZE, label: '搜索框尺寸', options: searchBoxSizes }
+  ] },
+  { title: '快捷方式与生产力', layouts: true, fields: [
+    { key: keys.SHOW_TODO_WIDGET, label: '显示待办小组件' },
+    { key: keys.SHOW_DAILY_QUOTE, label: '显示每日一言' },
+    { key: keys.CUSTOM_QUOTE, label: '自定义一言', placeholder: '留空则每日自动轮换' },
+    { key: keys.SHOW_TOOLBAR_BUTTON, label: '显示工具箱入口' }
+  ] }
+]
+const shortcuts = [['/', '聚焦搜索框'], ['Tab', '在搜索框内切换搜索引擎'], ['Alt + Z', '切换专注模式'], ['Esc', '退出专注模式或关闭弹窗']]
 
-    // 处理工具箱按钮显示变更
-    handleToolbarButtonChange(value) {
-      storage.set(APP_CONFIG.STORAGE_KEYS.SHOW_TOOLBAR_BUTTON, value);
-      notifyNewTab('SETTINGS_CHANGE', {
-        showToolbarButton: value
-      });
-    },
-
-    // 处理樱花特效开关
-    handleSakuraChange(value) {
-      storage.set(APP_CONFIG.STORAGE_KEYS.SHOW_SAKURA, value);
-      notifyNewTab('SETTINGS_CHANGE', {
-        showSakura: value
-      });
-    },
-    
-    // 切换成员主题
-    changeMemberTheme(memberName) {
-      const member = this.members.find(m => m.name === memberName);
-      if (!member) {
-        this.$message.error('无效的成员选择');
-        return;
-      }
-      
-      this.selectedMember = memberName;
-      try {
-        storage.set(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER, memberName);
-        notifyNewTab('THEME_CHANGE', {
-          currentProject: this.currentProject,
-          memberName
-        });
-      } catch (error) {
-        console.error('保存主题设置失败:', error);
-        this.$message.error('保存设置失败，请重试');
-      }
-    },
-    
-    // 保存设置
-    saveSettings() {
-      try {
-        // 验证设置有效性（零资源包时跳过成员校验，仍允许保存通用设置）
-        const member = this.members.find(m => m.name === this.selectedMember);
-        if (this.members.length > 0 && !member) {
-          this.$message.error('无效的成员选择');
-          return;
-        }
-        
-        const validEngines = searchEngines.map(engine => engine.name);
-        if (!validEngines.includes(this.defaultSearchEngine)) {
-          this.$message.error('无效的搜索引擎选择');
-          return;
-        }
-        
-        // 保存设置
-        storage.set(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER, this.selectedMember);
-        storage.set(APP_CONFIG.STORAGE_KEYS.DEFAULT_SEARCH_ENGINE, this.defaultSearchEngine);
-        storage.set(APP_CONFIG.STORAGE_KEYS.SHOW_TIME_DISPLAY, this.showTimeDisplay);
-        storage.set(APP_CONFIG.STORAGE_KEYS.SHOW_SEARCH_BOX, this.showSearchBox);
-        storage.set(APP_CONFIG.STORAGE_KEYS.SEARCH_BOX_SIZE, this.searchBoxSize);
-        storage.set(APP_CONFIG.STORAGE_KEYS.SHOW_BOTTOM_BOOKMARK_BAR, this.showBottomBookmarkBar);
-        storage.set(APP_CONFIG.STORAGE_KEYS.SHOW_TOOLBAR_BUTTON, this.showToolbarButton);
-        storage.set(APP_CONFIG.STORAGE_KEYS.SHOW_SAKURA, this.showSakura);
-        
-        // 保存自定义背景图
-        if (this.customBgUrl) {
-          storage.set(APP_CONFIG.STORAGE_KEYS.CUSTOM_BG_URL, this.customBgUrl);
-        } else {
-          storage.remove(APP_CONFIG.STORAGE_KEYS.CUSTOM_BG_URL);
-        }
-        
-        // 通知新标签页主题与设置变更（职责分离：普通设置通知不携带企划）
-        notifyNewTab('THEME_CHANGE', {
-          currentProject: this.currentProject,
-          memberName: this.selectedMember
-        });
-        this.notifyNewTabSettingsChange();
-        
-        this.$message.success('设置已保存');
-      } catch (error) {
-        console.error('保存设置失败:', error);
-        this.$message.error('保存设置失败，请重试');
-      }
-    },
-    
-    // 重置设置（仅按白名单重置配置项，保护书签、已读记录、本地图库与当前企划）
-    resetSettings() {
-      this.$confirm('确定要重置所有设置吗？（书签与阅读记录将被保留）', '确认重置', {
-        confirmButtonText: '确定',
-        cancelButtonText: '取消',
-        type: 'warning'
-      }).then(() => {
-        try {
-          this.selectedMember = this.getDefaultMember() ?? '';
-          this.defaultSearchEngine = APP_CONFIG.DEFAULTS.SEARCH_ENGINE;
-          this.customBgUrl = null;
-          this.showTimeDisplay = APP_CONFIG.DEFAULTS.SHOW_TIME_DISPLAY;
-          this.showSearchBox = APP_CONFIG.DEFAULTS.SHOW_SEARCH_BOX;
-          this.searchBoxSize = APP_CONFIG.DEFAULTS.SEARCH_BOX_SIZE;
-          this.showBottomBookmarkBar = APP_CONFIG.DEFAULTS.SHOW_BOTTOM_BOOKMARK_BAR;
-          this.showToolbarButton = APP_CONFIG.DEFAULTS.SHOW_TOOLBAR_BUTTON;
-          this.showSakura = resolveCapabilities(this.currentPack).effects.defaultEffect === 'sakura';
-
-          storage.removeKeys(APP_CONFIG.RESETTABLE_SETTING_KEYS);
-          notifyNewTab('THEME_CHANGE', {
-            currentProject: this.currentProject,
-            memberName: this.selectedMember
-          });
-          this.notifyNewTabSettingsChange();
-          this.$message.success('设置已重置');
-        } catch (error) {
-          console.error('重置设置失败:', error);
-          this.$message.error('重置设置失败，请重试');
-        }
-      }).catch(() => {
-        this.$message.info('已取消重置');
-      });
-    },
-    
-    // 通知新标签页普通设置变更（严禁携带 currentProject，避免旧 Options 页回滚企划）
-    notifyNewTabSettingsChange() {
-      notifyNewTab('SETTINGS_CHANGE', { 
-        defaultSearchEngine: this.defaultSearchEngine,
-        customBgUrl: this.customBgUrl,
-        showTimeDisplay: this.showTimeDisplay,
-        showSearchBox: this.showSearchBox,
-        searchBoxSize: this.searchBoxSize,
-        showBottomBookmarkBar: this.showBottomBookmarkBar,
-        showToolbarButton: this.showToolbarButton,
-        showSakura: this.showSakura
-      });
-    },
-
-    // 被动同步外部企划/成员变化（不回写存储）
-    syncExternalProjectAndMember(project, memberName) {
-      this.currentProject = normalizeProject(project || APP_CONFIG.DEFAULTS.CURRENT_PROJECT);
-      this.selectedMember = this.members.some(m => m.name === memberName)
-        ? memberName : this.currentPack?.defaultThemeId;
-    },
-    
-    // 获取当前企划的默认成员
-    getDefaultMember() {
-      return getDefaultMemberByProject(this.currentProject);
-    },
-
-    // 获取成员显示名称
-    getMemberDisplayName(memberName) {
-      const member = this.members.find(m => m.name === memberName);
-      return member ? member.memberName : (memberName || '未选择资源包');
-    },
-    
-    // 获取成员项样式
-    getMemberItemStyle(member) {
-      const rgb = hexToRgb(member.color);
-      return {
-        borderColor: `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})`,
-        backgroundColor: this.selectedMember === member.name 
-          ? toRgba(rgb, 0.2)
-          : 'rgba(255, 255, 255, 0.1)'
-      };
-    },
-    
-    // 图片上传前验证
-    beforeBgUpload(file) {
-      const isImage = file && typeof file.type === 'string' && file.type.startsWith('image/');
-      if (!isImage) {
-        this.$message.error('只能上传图片文件!');
-        return false;
-      }
-      
-      // 检查文件大小（允许恰好等于 MAX_FILE_SIZE）
-      if (file.size > APP_CONFIG.UPLOAD.MAX_FILE_SIZE) {
-        this.$message.error(`图片大小不能超过 ${APP_CONFIG.UPLOAD.MAX_FILE_SIZE / 1024 / 1024}MB!`);
-        return false;
-      }
-      
-      return true;
-    },
-
-    // 统一处理已校验的上传图片
-    processUploadedFile(file) {
-      if (!file || file.size > APP_CONFIG.UPLOAD.MAX_FILE_SIZE) {
-        return;
-      }
-      if (file.size < APP_CONFIG.UPLOAD.COMPRESS_THRESHOLD) {
-        this.processImage(file, 1.0, 0);
-      } else {
-        this.processImage(file, APP_CONFIG.UPLOAD.COMPRESS_QUALITY, 0);
-      }
-    },
-    
-    // 处理图片上传
-    handleBgUpload(options) {
-      this.processUploadedFile(options?.file);
-    },
-    
-    // 处理图片压缩（带最大重试次数、最低质量下限、Blob 回收与容量异常捕获）
-    processImage(file, quality, attempt = 0) {
-      const MAX_ATTEMPTS = 6;
-      const MIN_QUALITY = 0.2;
-      const canvas = document.createElement('canvas');
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        this.$message.error('浏览器不支持图片处理');
-        return;
-      }
-
-      const img = new Image();
-      const objectUrl = URL.createObjectURL(file);
-
-      const cleanup = () => {
-        URL.revokeObjectURL(objectUrl);
-      };
-
-      img.onerror = () => {
-        cleanup();
-        this.$message.error('图片加载失败，请更换有效图片重试');
-      };
-
-      img.onload = () => {
-        try {
-          let { width, height } = img;
-          const needsCompress = quality < 1.0 || attempt > 0;
-
-          if (needsCompress) {
-            const maxSize = APP_CONFIG.UPLOAD.MAX_IMAGE_WIDTH;
-            if (width > maxSize) {
-              height = Math.round((height * maxSize) / width);
-              width = maxSize;
-            }
-          }
-
-          canvas.width = width;
-          canvas.height = height;
-          ctx.drawImage(img, 0, 0, width, height);
-
-          // 小于压缩阈值的 PNG 保留透明通道，其余转 JPEG 以控制体积
-          const preservePng = !needsCompress && file.type === 'image/png';
-          const mimeType = preservePng ? 'image/png' : 'image/jpeg';
-          const compressedDataUrl = preservePng
-            ? canvas.toDataURL('image/png')
-            : canvas.toDataURL(mimeType, Math.max(quality, MIN_QUALITY));
-
-          const compressedSizeBytes = compressedDataUrl.length * 0.75;
-          if (compressedSizeBytes > APP_CONFIG.UPLOAD.COMPRESS_THRESHOLD) {
-            if (attempt >= MAX_ATTEMPTS || quality <= MIN_QUALITY) {
-              this.$message.error('图片压缩后仍超过存储限制，请选择更小的图片');
-              return;
-            }
-            const nextQuality = Math.max(MIN_QUALITY, Number((quality * 0.7).toFixed(2)));
-            this.processImage(file, nextQuality, attempt + 1);
-            return;
-          }
-
-          try {
-            storage.set(APP_CONFIG.STORAGE_KEYS.CUSTOM_BG_URL, compressedDataUrl);
-            this.customBgUrl = compressedDataUrl;
-            this.notifyNewTabSettingsChange();
-          } catch (storageError) {
-            console.error('保存背景图失败（可能超出存储配额）:', storageError);
-            this.$message.error('本地存储空间不足，请选择更小的背景图片');
-          }
-        } finally {
-          cleanup();
-        }
-      };
-
-      img.src = objectUrl;
-    },
-    
-    // 删除自定义背景图
-    removeCustomBg() {
-      this.customBgUrl = null;
-      storage.remove(APP_CONFIG.STORAGE_KEYS.CUSTOM_BG_URL);
-      this.notifyNewTabSettingsChange();
-    },
-    
-    // 更换自定义背景图
-    changeCustomBg() {
-      // 触发文件选择
-      const input = document.createElement('input');
-      input.type = 'file';
-      input.accept = 'image/*';
-      input.onchange = (e) => {
-        const file = e.target.files?.[0];
-        if (file && this.beforeBgUpload(file)) {
-          this.processUploadedFile(file);
-        }
-      };
-      input.click();
-    }
-  },
-  mounted() {
-    // 验证默认搜索引擎
-    const validEngines = searchEngines.map(engine => engine.name);
-    if (!validEngines.includes(this.defaultSearchEngine)) {
-      this.defaultSearchEngine = APP_CONFIG.DEFAULTS.SEARCH_ENGINE;
-      storage.set(APP_CONFIG.STORAGE_KEYS.DEFAULT_SEARCH_ENGINE, APP_CONFIG.DEFAULTS.SEARCH_ENGINE);
-    }
-
-    // 订阅外部企划与主题变更，防止长开 Options 页面持有过期企划 (B-02)
-    this.optionsStorageListener = (event) => {
-      if (event.key === APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT) {
-        this.syncExternalProjectAndMember(storage.getString(event.key), storage.getString(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER));
-      } else if (event.key === APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER) {
-        this.syncExternalProjectAndMember(this.currentProject, storage.getString(event.key));
-      }
-    };
-    window.addEventListener('storage', this.optionsStorageListener);
-
-    if (typeof chrome !== 'undefined' && chrome?.storage?.onChanged) {
-      this.optionsChromeStorageListener = (changes, namespace) => {
-        if (namespace !== 'local') return;
-        if (changes.project_change?.newValue) {
-          const p = changes.project_change.newValue;
-          const saved = storage.getString(APP_CONFIG.STORAGE_KEYS.CURRENT_PROJECT);
-          if (!saved || saved === p.currentProject) {
-            this.syncExternalProjectAndMember(p.currentProject, storage.getString(APP_CONFIG.STORAGE_KEYS.DEFAULT_MEMBER) ?? p.memberName);
-          }
-        } else if (changes.theme_change?.newValue) {
-          const t = changes.theme_change.newValue;
-          if (!t.currentProject || t.currentProject === this.currentProject) {
-            this.syncExternalProjectAndMember(this.currentProject, t.memberName);
-          }
-        }
-      };
-      chrome.storage.onChanged.addListener(this.optionsChromeStorageListener);
-    }
-  },
-  beforeUnmount() {
-    if (this.optionsStorageListener) {
-      window.removeEventListener('storage', this.optionsStorageListener);
-      this.optionsStorageListener = null;
-    }
-    if (this.optionsChromeStorageListener && typeof chrome !== 'undefined' && chrome?.storage?.onChanged) {
-      chrome.storage.onChanged.removeListener(this.optionsChromeStorageListener);
-      this.optionsChromeStorageListener = null;
-    }
-  },
-  computed: {
-    // 应用配置
-    APP_CONFIG() {
-      return APP_CONFIG;
-    },
-    // 应用名称（从新配置）
-    APP_NAME() {
-      return this.currentPack?.name ?? 'PackTab';
-    },
-    
-    // 搜索引擎列表
-    searchEngines() {
-      return searchEngines;
-    },
-    
-    // 搜索框大小列表
-    searchBoxSizes() {
-      return searchBoxSizes;
-    },
-    
-    // 当前成员主题样式
-    currentMemberTheme() {
-      const member = this.members.find(m => m.name === this.selectedMember);
-      if (!member) return { color: '#667eea', bgImage: '' };
-      
-      const { r, g, b } = hexToRgb(member.color);
-      
-      return {
-        color: `rgb(${r}, ${g}, ${b})`
-      };
-    },
-    
-    // 容器背景样式（零资源包时自动使用框架默认背景）
-    containerStyle() {
-      return { ...this.backdropStyle };
-    },
-    
-    // 头部样式
-    headerStyle() {
-      return {
-        background: 'rgba(255, 255, 255, 0.08)',
-        backdropFilter: 'blur(25px) saturate(1.8)',
-        borderBottom: '1px solid rgba(255, 255, 255, 0.15)',
-        boxShadow: '0 8px 32px rgba(0, 0, 0, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.2)',
-        border: '1px solid rgba(255, 255, 255, 0.12)'
-      };
-    },
-    
-    // 主题预览边框样式
-    themePreviewStyle() {
-      return {
-        borderColor: this.currentMemberTheme.color
-      };
-    }
+// 仅构造普通设置快照，资源包与角色走独立消息通道。
+const settings = reactive({})
+const options = { defaultSearchEngine: searchEngines, searchBoxSize: searchBoxSizes, quickLinksLayout: QUICK_LINKS_LAYOUTS }
+function readSetting(name) {
+  const key = keys[name]
+  const raw = storage.getString(key)
+  const fallback = name === 'SHOW_SAKURA' ? resolveCapabilities(currentPack.value).effects.defaultEffect === 'sakura'
+    : name === 'DEFAULT_SEARCH_ENGINE' ? defaults.SEARCH_ENGINE : defaults[name]
+  if (typeof fallback === 'boolean') return parseBooleanSetting(raw, fallback)
+  if (typeof fallback === 'number') {
+    const value = raw?.trim() ? Number(raw) : fallback
+    return Number.isFinite(value) ? Math.max(0, Math.min(name === 'BG_DIM_OPACITY' ? 0.7 : 20, value)) : fallback
   }
-};
+  if (options[key]) return options[key].some(item => item.name === raw) ? raw : fallback
+  return raw ?? fallback ?? null
+}
+const fields = Object.keys(keys).filter(name => name !== 'DEFAULT_MEMBER' && name !== 'CURRENT_PROJECT'
+  && APP_CONFIG.RESETTABLE_SETTING_KEYS.includes(keys[name]))
+function refreshSettings(changedKey) {
+  for (const name of fields) {
+    if (!changedKey || keys[name] === changedKey) settings[keys[name]] = readSetting(name)
+  }
+}
+refreshSettings()
+watch(currentPack, () => refreshSettings(keys.SHOW_SAKURA))
+function onStorage(event) {
+  if (!event.key || event.key === keys.CUSTOM_BG_URL) wallpaperRequest++
+  refreshSettings(event.key)
+}
+onMounted(() => {
+  readTab()
+  window.addEventListener('hashchange', readTab)
+  window.addEventListener('storage', onStorage)
+})
+onBeforeUnmount(() => {
+  wallpaperRequest++
+  window.removeEventListener('hashchange', readTab)
+  window.removeEventListener('storage', onStorage)
+})
+
+function save(key, value) {
+  if (!Object.hasOwn(settings, key)) return
+  try {
+    storage.set(key, value)
+    settings[key] = value
+    notifyNewTab('SETTINGS_CHANGE', { [key]: value })
+  } catch {
+    ElMessage.error('保存失败，请检查本地存储空间或选择更小的图片')
+  }
+}
+function chooseLayout(layout) {
+  // 兼容曾经关闭过底部书签栏的用户。
+  if (layout === 'dock' && !settings.showBottomBookmarkBar) save(keys.SHOW_BOTTOM_BOOKMARK_BAR, true)
+  save(keys.QUICK_LINKS_LAYOUT, layout)
+}
+
+const imageInput = ref(null)
+const previewStyle = computed(() => ({
+  ...(settings.customBgUrl ? { backgroundImage: `url(${JSON.stringify(settings.customBgUrl)})`, backgroundSize: 'cover', backgroundPosition: 'center' } : backdropStyle.value),
+  filter: `blur(${settings.bgBlurPx}px)`
+}))
+let wallpaperRequest = 0
+function clearWallpaper() {
+  wallpaperRequest++
+  save(keys.CUSTOM_BG_URL, null)
+}
+function pickWallpaper(event) {
+  const file = event.target.files[0]
+  event.target.value = ''
+  setWallpaper(file)
+}
+async function setWallpaper(file) {
+  if (!file) return
+  if (!file.type.startsWith('image/')) return ElMessage.error('请选择图片文件')
+  if (file.size > upload.MAX_FILE_SIZE) return ElMessage.error(`图片不能超过 ${upload.MAX_FILE_SIZE / 1024 / 1024} MB`)
+  const request = ++wallpaperRequest
+  const url = URL.createObjectURL(file)
+  try {
+    const image = new Image()
+    image.src = url
+    await image.decode()
+    if (request !== wallpaperRequest) return
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error()
+    let quality = file.size < upload.COMPRESS_THRESHOLD ? 1 : upload.COMPRESS_QUALITY
+    for (let attempt = 0; attempt <= 6; attempt++) {
+      const compress = quality < 1 || attempt > 0
+      const scale = compress ? Math.min(1, upload.MAX_IMAGE_WIDTH / image.naturalWidth) : 1
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+      const mime = !compress && file.type === 'image/png' ? 'image/png' : 'image/jpeg'
+      const data = canvas.toDataURL(mime, quality)
+      if (data === 'data:,') throw new Error()
+      if (data.length * 0.75 <= upload.COMPRESS_THRESHOLD) return save(keys.CUSTOM_BG_URL, data)
+      if (quality <= 0.2) break
+      quality = Math.max(0.2, Number((quality * 0.7).toFixed(2)))
+    }
+    ElMessage.error('压缩后仍超过存储限制，请选择更小的图片')
+  } catch {
+    ElMessage.error('无法处理图片，请更换有效图片后重试')
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+const includeCustomBg = ref(true)
+const backupInput = ref(null)
+const restoring = ref(false)
+const summary = ref('')
+function downloadBackup() {
+  try {
+    const backup = exportUserBackup({ includeCustomBg: includeCustomBg.value })
+    const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }))
+    const link = document.createElement('a')
+    try {
+      link.href = url
+      link.download = `packtab-backup-${new Date().toLocaleDateString('sv-SE')}.json`
+      link.click()
+      ElMessage.success('备份已生成，开始下载')
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    }
+  } catch (error) {
+    ElMessage.error(`导出失败：${error.message}`)
+  }
+}
+function syncRestoredSettings(previousProject) {
+  wallpaperRequest++
+  syncSelection()
+  refreshSettings()
+  const selection = { currentProject: currentProject.value, memberName: selectedMember.value }
+  if (previousProject !== currentProject.value) notifyNewTab('PROJECT_CHANGE', selection)
+  else if (selectedMember.value) notifyNewTab('THEME_CHANGE', selection)
+  notifyNewTab('SETTINGS_CHANGE', { ...settings })
+}
+async function confirmAction(message, action) {
+  return ElMessageBox.confirm(message, action, { type: 'warning', confirmButtonText: action, cancelButtonText: '取消' })
+    .then(() => true, () => false)
+}
+async function restoreBackup(event) {
+  const file = event.target.files[0]
+  event.target.value = ''
+  if (!file || restoring.value) return
+  if (!/\.json$/i.test(file.name)) return ElMessage.error('请选择 .json 备份文件')
+  if (!await confirmAction('将覆盖备份中包含的设置、书签、待办和搜索历史，建议先导出当前数据。', '确认恢复')) return
+  restoring.value = true
+  summary.value = ''
+  try {
+    const text = await file.text()
+    const previous = currentProject.value
+    const result = await importUserBackup(text)
+    if (!result.ok) {
+      ElMessage.error(result.error)
+      return
+    }
+    syncRestoredSettings(previous)
+    const { settingsCount, bookmarksCount, todosCount, searchHistoryCount } = result.summary
+    summary.value = `已恢复 ${settingsCount} 项设置、${bookmarksCount} 个书签、${todosCount} 条待办、${searchHistoryCount} 条搜索历史。`
+    ElMessage.success(summary.value)
+  } catch (error) {
+    ElMessage.error(`恢复失败：${error.name === 'QuotaExceededError' ? '本地存储空间不足' : error.message}`)
+  } finally {
+    restoring.value = false
+  }
+}
+async function resetSettings() {
+  if (!await confirmAction('将重置主题、壁纸和布局设置。书签、待办、搜索历史和资源包不会被删除。', '确认重置')) return
+  try {
+    storage.removeKeys(APP_CONFIG.RESETTABLE_SETTING_KEYS)
+    syncRestoredSettings(currentProject.value)
+    summary.value = ''
+    ElMessage.success('外观与布局已重置')
+  } catch (error) {
+    ElMessage.error(`重置失败：${error.message}`)
+  }
+}
 </script>
 
 <style scoped>
-/* 设置页面容器 */
-.options-container {
+.settings {
+  --mint: #aff3dd;
+  --line: #ffffff20;
+  --soft: #cedcde;
+  isolation: isolate;
   min-height: 100vh;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  color: #fff;
-  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-  position: relative;
+  color: #f8fbfa;
+  accent-color: var(--mint);
+  font: 14px/1.6 'Avenir Next', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+  background: #13262e;
 }
-
-/* 背景遮罩层 */
-.options-container::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.3);
-  z-index: 1;
-}
-
-/* 确保内容在遮罩层之上 */
-.options-container > * {
-  position: relative;
-  z-index: 2;
-}
-
-/* 头部样式 */
-.header {
-  padding: 20px 40px;
-  background: rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(10px);
-}
-
-.logo-section {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.logo {
-  width: 40px;
-  height: 40px;
-  border-radius: 8px;
-}
-
-.title {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 600;
-  color: #1f2937;
-  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.8);
-}
-
-/* 内容区域 */
-.content {
-  padding: 40px;
-  max-width: 1200px;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-}
-
-/* 设置卡片 */
-.settings-card {
-  background: rgba(255, 255, 255, 0.1) !important;
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.2) !important;
-}
-
-.card-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 16px;
-  font-weight: 600;
-  color: #fff;
-}
-
-/* 当前主题预览区域 */
-.current-theme-section {
-  margin-bottom: 24px;
-}
-
-.theme-empty-card {
-  padding: 24px;
-  border-radius: 12px;
-  text-align: center;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px dashed rgba(255, 255, 255, 0.25);
-  backdrop-filter: blur(10px);
-}
-
-.theme-empty-icon {
-  font-size: 34px;
-  line-height: 1;
-  margin-bottom: 10px;
-  opacity: 0.85;
-}
-
-.theme-empty-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: #fff;
-}
-
-.theme-empty-hint {
-  margin: 8px 0 0;
-  font-size: 13px;
-  color: rgba(255, 255, 255, 0.75);
-  text-align: center;
-}
-
-.current-theme-section h3 {
-  margin: 0 0 12px 0;
-  color: #fff;
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.theme-preview {
-  position: relative;
-  height: 80px;
-  border-radius: 12px;
-  border: 2px solid;
-  overflow: hidden;
-  background: rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(10px);
-}
-
-.theme-overlay {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.3);
-}
-
-.content-wrapper {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.theme-avatar {
-  width: 50px;
-  height: 50px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.8);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-}
-
-.theme-name {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  color: #fff;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
-}
-
-/* 成员选择器区域 */
-.member-selector h3 {
-  margin: 0 0 16px 0;
-  color: #fff;
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.member-grid {
+.scenery, .settings::before { position: fixed; inset: 0; z-index: -2; }
+.settings::before { content: ''; z-index: -1; background: linear-gradient(120deg, #081a26b8, #10242d77 65%, #07192096); }
+.shell {
+  max-width: 1090px;
+  margin: auto;
+  padding: clamp(24px, 6vh, 72px) 28px 64px;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 12px;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 32px;
+  align-items: start;
 }
-
-.member-item {
-  display: flex;
-  align-items: center;
-  padding: 12px;
-  border-radius: 8px;
-  border: 2px solid;
-  cursor: pointer;
-  transition: all 0.3s ease;
-  background: rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(5px);
+.glass, main :deep(.pack-studio-card) {
+  background: #11262fd4 !important;
+  border: 1px solid #ffffff28;
+  border-radius: 22px;
+  box-shadow: 0 18px 54px #06172326, inset 0 1px #ffffff0c;
+  backdrop-filter: blur(24px) saturate(120%);
 }
-
-.member-content {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
+aside { position: sticky; top: 24px; padding: 14px; z-index: 1; }
+.brand { display: flex; align-items: center; gap: 10px; font: 700 24px Georgia, serif; padding: 12px 12px 24px; }
+.brand .el-icon { padding: 6px; border-radius: 10px; background: var(--mint); color: #173931; font-size: 20px; }
+nav { display: grid; gap: 5px; }
+nav a { display: flex; align-items: center; gap: 12px; padding: 13px; border-radius: 12px; color: var(--soft); white-space: nowrap; }
+nav .el-icon { font-size: 18px; }
+nav a[aria-current] { background: #aff3dd21; color: var(--mint); font-weight: 650; box-shadow: inset 3px 0 var(--mint); }
+main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+header, .row, .actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+header { padding: 0 6px; text-shadow: 0 2px 12px #001723b3; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 28px; letter-spacing: .03em; }
+h2 { font-size: 17px; }
+small { font: 600 11px/1.6 'Avenir Next', sans-serif; letter-spacing: .14em; }
+.status { background: #102f32bb; padding: 5px 12px; font-size: 12px; border-radius: 20px; color: var(--mint); }
+.status::before { content: '●'; margin-right: 6px; font-size: 9px; }
+section.glass { padding: 20px 26px; --el-switch-on-color: #26866f; }
+p { font-size: 13px; color: var(--soft); margin-top: 5px; }
+.row { min-height: 36px; padding: 12px 0; }
+.row:first-child { padding-top: 0; }
+.row:last-child { padding-bottom: 0; }
+.row + .row { border-top: 1px solid var(--line); }
+.row > div:first-child:not(.actions) { flex: 1 1 220px; }
+a { color: var(--mint); text-decoration: none; }
+a[href^='mailto']:hover { text-decoration: underline; }
+.action, select, input[type=text], kbd {
+  box-sizing: border-box;
+  font: inherit;
+  padding: 8px 14px;
+  color: inherit;
+  background: #ffffff0f;
+  border: 1px solid #ffffff30;
+  border-radius: 10px;
 }
-
-.member-item:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+.action, select, input[type=range], nav a { cursor: pointer; }
+select, input[type=text] { width: min(100%, 240px); color-scheme: dark; }
+option { background: #173039; }
+input::placeholder { color: #b0c1c7; }
+kbd { padding: 2px 10px; font-family: Consolas, monospace; box-shadow: 0 2px #ffffff26; }
+.danger { color: #ffc2b9; }
+.action:hover, nav a:hover, .layouts label:hover { background-color: #ffffff20; }
+.primary { background: var(--mint); color: #113b31; font-weight: 650; }
+.primary:hover { background: #d3fff1; }
+:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+.preview { height: 172px; border-radius: 16px; overflow: hidden; position: relative; isolation: isolate; display: grid; place-content: center; text-align: center; margin: 6px 0; text-shadow: 0 2px 12px #0009; }
+.picture, .shade { position: absolute; inset: 0; z-index: -1; background: #000 center/cover; }
+.picture { z-index: -2; inset: -12px; }
+.preview span { font: 300 46px/1.2 'Avenir Next', 'Segoe UI', sans-serif; }
+.slider { display: grid; grid-template-columns: minmax(96px, 1fr) minmax(50px, 2fr) 44px; }
+.slider input { width: 100%; min-width: 0; margin: 0; }
+output { text-align: right; color: var(--mint); font-variant-numeric: tabular-nums; }
+fieldset { margin: 12px 0 6px; padding: 0; border: none; min-width: 0; }
+.layouts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
+.layouts label { position: relative; padding: 14px 4px; font-size: 13px; border: 1px solid var(--line); border-radius: 14px; cursor: pointer; text-align: center; }
+.layouts label:has(:checked) { background: #aff3dd14; border-color: var(--mint); color: var(--mint); }
+.layouts input { position: absolute; top: 6px; right: 6px; }
+.mini { display: grid; width: 60px; height: 38px; margin: 6px auto; border: 1px solid #ffffff60; border-radius: 6px; grid-template-columns: repeat(3, 5px); gap: 3px; place-content: center; }
+.mini i { background: currentColor; height: 5px; border-radius: 2px; }
+.mini.dock { grid-template-columns: repeat(5, 5px); align-content: end; padding-bottom: 4px; height: 34px; }
+.dock i:nth-child(n+6), .hidden i { display: none; }
+main :deep(.pack-studio-card) { backdrop-filter: none; overflow: visible; }
+main :deep(.el-card__header) { border-radius: 22px 22px 0 0; }
+@media (max-width: 820px) {
+  .shell { grid-template-columns: minmax(0, 1fr); padding: 12px 14px 36px; gap: 18px; }
+  aside { top: 6px; padding: 6px; }
+  .brand { display: none; }
+  nav { display: flex; overflow-x: auto; scrollbar-width: thin; }
+  nav a { gap: 6px; padding: 10px; flex: 1 0 auto; justify-content: center; }
+  nav a[aria-current] { box-shadow: inset 0 -2px var(--mint); }
+  section.glass { padding: 16px; }
 }
-
-.member-item.active {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+@media (max-width: 480px) {
+  nav .el-icon { display: none; }
+  select, input[type=text] { width: 100%; }
+  .layouts { gap: 5px; }
+  .layouts label { padding-top: 22px; font-size: 12px; }
+  .slider { gap: 5px; }
 }
-
-.member-avatar {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.8);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+@media (prefers-reduced-motion: no-preference) {
+  section.glass { animation: enter .24s ease-out; }
+  @keyframes enter { from { opacity: 0; transform: translateY(5px); } }
 }
-
-.member-name {
-  font-size: 14px;
-  font-weight: 500;
-  color: #fff;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
-}
-
-/* 设置项 */
-.setting-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-.setting-item:last-child {
-  border-bottom: none;
-}
-
-.setting-label {
-  font-size: 14px;
-  color: #fff;
-  font-weight: 500;
-}
-
-/* 自定义背景图设置 */
-.custom-bg-container {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.bg-uploader {
-  width: 200px;
-  height: 120px;
-  border: 2px dashed rgba(255, 255, 255, 0.3);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(5px);
-  cursor: pointer;
-  transition: all 0.3s ease;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.bg-uploader:hover {
-  border-color: rgba(255, 255, 255, 0.5);
-  background: rgba(255, 255, 255, 0.15);
-  transform: translateY(-2px);
-}
-
-.upload-content {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-
-.bg-uploader-icon {
-  font-size: 24px;
-  color: rgba(255, 255, 255, 0.7);
-}
-
-.upload-text {
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.7);
-  font-weight: 500;
-}
-
-.upload-hint {
-  font-size: 10px;
-  color: rgba(255, 255, 255, 0.5);
-  font-weight: 400;
-  margin-top: 4px;
-  text-align: center;
-}
-
-/* Element Plus 上传组件样式覆盖 */
-:deep(.bg-uploader) {
-  width: 200px;
-  height: 120px;
-  display: block;
-}
-
-:deep(.bg-uploader .el-upload) {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-
-:deep(.bg-uploader .el-upload-dragger) {
-  width: 100%;
-  height: 100%;
-  border: none;
-  background: transparent;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  cursor: pointer;
-}
-
-:deep(.bg-uploader .el-upload-dragger:hover) {
-  background: transparent;
-}
-
-.bg-preview-container {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 200px;
-}
-
-.bg-preview {
-  width: 200px;
-  height: 120px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 2px dashed rgba(255, 255, 255, 0.3);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(5px);
-  overflow: hidden;
-}
-
-.bg-preview-image {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.bg-actions {
-  display: flex;
-  justify-content: center;
-  gap: 8px;
-}
-
-/* 关于内容 */
-.about-content p {
-  margin: 8px 0;
-  color: #fff;
-  font-size: 14px;
-}
-
-/* 底部操作区域 */
-.footer {
-  padding: 20px 40px;
-  background: rgba(0, 0, 0, 0.1);
-  backdrop-filter: blur(10px);
-}
-
-.footer-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-}
-
-/* Element Plus 组件样式覆盖 */
-:deep(.el-divider) {
-  border-color: rgba(0, 0, 0, 0.1);
-  margin: 16px 0;
-}
-
-:deep(.el-card__header) {
-  background: rgba(255, 255, 255, 0.1) !important;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.2) !important;
-}
-
-:deep(.el-card__body) {
-  background: transparent !important;
-  color: #fff !important;
-}
-
-:deep(.el-select .el-input__wrapper) {
-  background: rgba(255, 255, 255, 0.1) !important;
-  border: 1px solid rgba(255, 255, 255, 0.3) !important;
-  color: #fff !important;
-}
-
-:deep(.el-select .el-input__inner) {
-  color: #fff !important;
-}
-
-:deep(.el-switch__core) {
-  background: rgba(255, 255, 255, 0.2) !important;
-}
-
-:deep(.el-input-number .el-input__wrapper) {
-  background: rgba(255, 255, 255, 0.1) !important;
-  border: 1px solid rgba(255, 255, 255, 0.3) !important;
-}
-
-:deep(.el-input-number .el-input__inner) {
-  color: #fff !important;
-}
-
-:deep(.el-button) {
-  border-radius: 8px;
-}
-
 </style>

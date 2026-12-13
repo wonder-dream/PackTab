@@ -35,7 +35,7 @@
       </el-menu-item>
     </el-menu>
     
-    <main class="dashboard">
+    <main class="dashboard" :inert="zenMode">
       <section class="home-stack" aria-label="新标签页">
         <div v-if="showTimeDisplay || home.showGreeting" class="clock-block">
           <template v-if="showTimeDisplay">
@@ -210,11 +210,11 @@
     </el-drawer>
     
     <!-- 工具箱按钮 -->
-    <div class="corner-tools">
+    <div class="corner-tools" :inert="zenMode">
       <button v-if="showToolbarButton" title="工具箱" @click="toolbarDialogVisible = true">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" /></svg>
       </button>
-      <button title="专注模式 (Alt+Z)" @click="zenMode = !zenMode">
+      <button title="专注模式 (Alt+Z)" @click="toggleZenMode">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.8"/></svg>
       </button>
       <button title="个性化设置" @click="openOptionsPage">
@@ -409,7 +409,7 @@ export default {
       hasUnreadTweets: false, // 是否有未读推文
       
       // 界面显示控制
-      zenMode: false,
+      zenMode: window.location.hash === '#zen',
       quoteOffset: 0,
       showTimeDisplay: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_TIME_DISPLAY), APP_CONFIG.DEFAULTS.SHOW_TIME_DISPLAY),
       showSearchBox: parseBooleanSetting(storage.get(APP_CONFIG.STORAGE_KEYS.SHOW_SEARCH_BOX), APP_CONFIG.DEFAULTS.SHOW_SEARCH_BOX),
@@ -540,12 +540,17 @@ export default {
       );
     },
     
+    toggleZenMode() {
+      if (!this.zenMode) document.activeElement?.blur?.();
+      this.zenMode = !this.zenMode;
+    },
+
     // 键盘事件处理（避免拦截输入法组合态、弹窗或其他表单交互）
     keyDown(e) {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
-      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'z' || e.key === 'Z')) {
+      if (!e.repeat && e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault();
-        this.zenMode = !this.zenMode;
+        this.toggleZenMode();
         return;
       }
       if (e.key === 'Escape') {
@@ -724,8 +729,18 @@ export default {
       
       // 监听 Chrome 扩展消息（严格隔离职责：仅 PROJECT_CHANGE 可切换企划，THEME_CHANGE 必须校验所属企划）
       if (typeof chrome !== 'undefined' && chrome?.runtime?.onMessage) {
-        this.chromeMessageListener = (message) => {
+        let tabId;
+        chrome.tabs?.getCurrent?.(tab => { tabId = tab?.id; });
+        this.chromeMessageListener = (message, sender, respond) => {
           if (!message || !message.type) return;
+          if (message.type === 'TOGGLE_ZEN') {
+            // runtime 广播只允许目标标签页切换，不持久化专注状态。
+            if (tabId != null && tabId === message.tabId) {
+              this.zenMode = !this.zenMode;
+              respond({ toggled: true });
+            }
+            return;
+          }
           const payload = message.data || message;
           if (message.type === 'SETTINGS_CHANGE') {
             this.handleSettingsChange(payload);
@@ -1372,6 +1387,7 @@ export default {
     currentPack: { handler: 'applyPack', flush: 'sync' }
   },
   mounted() {
+    if (window.location.hash === '#zen') history.replaceState(null, '', window.location.pathname + window.location.search);
     this.applyPack();
     
     // 监听键盘事件

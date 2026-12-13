@@ -1,16 +1,33 @@
-# Pack-Driven Browser NewTab Extension Framework
+# PackTab — Pack-Driven Browser NewTab Extension Framework
 
-一个**通用、去领域化、资源包（Resource Pack）驱动**的浏览器新标签页扩展框架（基于 WXT + Vue 3 + Element Plus，支持 Chrome MV3 / Edge / Firefox MV2）。
+一个**零内置资源包、通用可插拔、兼具视觉观赏性与日常生产力**的浏览器新标签页扩展框架（基于 WXT + Vue 3 + Element Plus，支持 Chrome MV3 / Edge / Firefox MV2，生产包体仅约 **2.1 MB**）。
 
-任何符合 **Pack Schema v1** 规范的主题资源包（动漫、游戏、偶像、摄影风景或个人合集）都可零代码放入运行；仓库内置两份标准示例资源包（`gakumasu` 与 `shinymasu`）以开箱体验。
+任何符合 **Pack Schema v1** 规范的主题资源包（动漫、游戏、摄影、插画或个人合集）都可以从独立资源包仓库构建为 `.zip` 或发布远程索引源，在浏览器扩展中零代码按需安装与切换。
 
 ## 核心特性
 
-- **通用资源包 Framework（`src/framework/`）**：核心层零特定 IP 硬编码，统一通过 `PackManifest`、`ThemeItem`、`AssetRef`（`builtin | idb | url`）驱动渲染。
-- **插件内可视化工作台（Pack Studio）**：在设置页直接查看内置/自定义包与 IndexedDB 占用、新建/编辑/删除自定义资源包、一键克隆内置包、上传壁纸与头像自动压缩入库。
-- **标准 `.zip` 导入导出 & 远程静态源**：基于轻量 `fflate` 实现 `.zip` 资源包导出与安全导入（路径穿越拦截、ZIP Bomb 防护、图片白名单、失败精准回滚）；支持订阅任意静态 `pack-index.json`（GitHub Pages / CDN）按需下载与更新。
-- **可插拔能力与优雅降级**：动态流（`feeds`）、活动信息（`events`）、氛围特效（`effects`）按资源包声明动态启停，未配置自动隐藏、零报错。
-- **企业级工程质量保障**：Web Locks 跨标签页书签互斥写、白名单设置重置、异步请求取消防竞态、Vitest 自动化回归测试与 GitHub Actions CI。
+- **零内置轻量核心**：核心仓库不含任何具体 IP 资源包，通过 `src/framework/` 统一以 `PackManifest`、`ThemeItem`、`AssetRef`（`builtin | idb | url`）驱动渲染；未安装资源包时优雅呈现默认渐变背景与完整生产力功能。
+- **现代新标签页体验**：
+  - **视觉可读性控制**：独立背景压暗遮罩（0%–70%）与模糊度（0–20px）调节，任意高亮壁纸下前景文字依旧清晰。
+  - **时钟、问候与每日一言**：等宽无衬线大时钟（12/24 小时制、可选秒数）、时段问候语与自定义昵称、底部每日一言（支持自定义或点击切换）。
+  - **胶囊搜索栏（SearchBar）**：支持 Google / 百度 / B站 / 必应 / GitHub / DuckDuckGo，支持 `/` 快捷聚焦、`Tab` 快速切换引擎与本地搜索历史下拉。
+  - **快捷方式（QuickLinksGrid / Dock）**：最多 32 个快捷方式，支持居中九宫格 / 底部 Dock / 隐藏三种布局，自动为缺失或失效的 favicon 生成彩色首字母徽章，支持悬停编辑、排序与删除。
+  - **待办小组件（TodoWidget）**：右下角可折叠玻璃拟态待办面板，支持跨标签页实时同步与 Web Locks 并发保护。
+  - **专注模式（Zen Mode）**：按 `Alt+Z` 一键淡出全部控件沉浸欣赏壁纸与粒子特效，按 `Esc` 退出。
+- **四栏设置中心 & 备份恢复**：
+  - 左侧分栏导航：**外观与背景 / 布局与组件 / 资源包工作台 / 数据备份与关于**。
+  - 支持一键导出/导入 JSON 备份（白名单校验 + 写入前快照与异常自动回滚 + 损坏存储拒绝静默导出）。
+- **插件内可视化工作台（Pack Studio） & 标准 `.zip` / 远程源**：
+  - 支持导入/导出 `.zip` 资源包（路径穿越拦截、ZIP Bomb 防护、失败回滚）、订阅远程 `pack-index.json` 静态源一键安装，以及插件内新建/编辑资源包并自动压缩入库 IndexedDB。
+
+## 快捷键
+
+| 快捷键 | 功能 |
+|---|---|
+| `/` | 聚焦搜索框 |
+| `Tab` | 在搜索框内轮换搜索引擎 |
+| `Alt + Z` | 切换专注模式（Zen Mode） |
+| `Esc` | 退出专注模式或关闭当前弹窗/抽屉 |
 
 ## 快速开始
 
@@ -31,15 +48,15 @@ npm run build:firefox
 npm run ci
 ```
 
-## 制作自定义 `.zip` 资源包
+## 独立仓库制作与打包 `.zip` 资源包
 
-1. 使用脚手架生成标准模板：
+1. 使用脚手架生成标准资源包目录：
    ```bash
    npm run pack:scaffold -- my-pack
    ```
-2. 在生成的目录中放入图片（推荐 WebP，仅允许 `.png/.jpg/.jpeg/.webp/.gif`）并按需修改 `manifest.json`：
+2. 放入图片（推荐 WebP，仅允许 `.png/.jpg/.jpeg/.webp/.gif`）并按需编辑 `manifest.json`：
    ```text
-   my-pack.zip
+   my-pack/
    ├── manifest.json
    └── assets/
        ├── logo.webp
@@ -47,28 +64,11 @@ npm run ci
        ├── avatars/theme-1.webp
        └── wallpapers/theme-1.webp
    ```
-3. 将 `manifest.json` 与 `assets/` 打包为 `.zip`，在浏览器扩展 **设置 → 资源包工作台 → 导入 .zip 资源包** 即可立即生效。
-4. 可运行 `npm run pack:audit` 体检内置资源体积与 WebP 瘦身空间。
-
-## 托管远程资源包源
-
-在任意静态托管服务发布 `pack-index.json` 即可在「远程资源包源」中订阅安装：
-
-```json
-{
-  "schemaVersion": 1,
-  "name": "My Pack Registry",
-  "packs": [
-    {
-      "id": "my-pack",
-      "name": "My Theme Pack",
-      "shortName": "MyPack",
-      "version": "1.0.0",
-      "packUrl": "https://example.com/packs/my-pack.zip"
-    }
-  ]
-}
-```
+3. 一键校验并打包为标准 `.zip`：
+   ```bash
+   npm run pack:build -- ./my-pack ./dist/my-pack.zip
+   ```
+4. 在浏览器扩展 **设置 → 资源包工作台 → 导入 .zip 资源包**，或将其与 `pack-index.json` 发布到独立静态仓库（GitHub Pages / CDN）供用户远程订阅安装。
 
 ## 项目文档
 
