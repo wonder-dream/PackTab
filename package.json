@@ -15,6 +15,8 @@
     "compile": "vue-tsc --noEmit",
     "test": "vitest run",
     "check:purity": "node scripts/check-framework-purity.mjs",
+    "pack:audit": "node scripts/pack-cli.mjs audit",
+    "pack:scaffold": "node scripts/pack-cli.mjs scaffold",
     "ci": "npm run check:purity && npm test && npm run compile && npm run build && npm run build:firefox",
     "postinstall": "wxt prepare"
   },

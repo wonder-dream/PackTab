@@ -22,3 +22,4 @@
 - 完成通用资源包 Framework 核心底座（`src/framework/`）及三页面去硬编码接入，内置示例包通过严格 Schema 校验且旧用户数据零破坏兼容 [[26-12-13-15-通用资源包Framework底座与三页面接入]]
 - 完成插件内可视化资源包工作台 `PackStudio.vue`、IndexedDB 图片压缩入库、内置包一键克隆及跨页 `PACKS_CHANGE` 同步 [[26-12-13-15-PackStudio可视化工作台与资产压缩]]
 - 完成标准 `.zip` 资源包编解码（防路径穿越/ZIP Bomb/精准回滚）与远程静态源按需安装，并集成至 `PackStudio.vue` [[26-12-13-15-ZIP资源包导入导出与远程源安装]]
+- 完成 GitHub Actions CI、纯净度门禁、制包脚手架 CLI 与 `README.md`，通用资源包 Framework 四阶段规划全部闭环交付 [[26-12-13-15-Phase4工具链与文档闭环]]
