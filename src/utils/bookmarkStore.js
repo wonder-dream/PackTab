@@ -2,7 +2,7 @@ import { APP_CONFIG } from './appConfig.js';
 
 export const BOOKMARKS_KEY = APP_CONFIG.STORAGE_KEYS.USER_BOOKMARKS || 'userBookmarks';
 export const BOOKMARKS_LOCK_NAME = 'imas-user-bookmarks';
-export const MAX_BOOKMARKS = 15;
+export const MAX_BOOKMARKS = 32;
 
 // 进程内串行队列，作为无 Web Locks 环境（如测试/旧环境）的互斥兜底
 let fallbackLockQueue = Promise.resolve();
@@ -135,5 +135,75 @@ export async function removeBookmarkFromStore(bookmarkId) {
     const next = read.bookmarks.filter((b) => String(b.id) !== targetId);
     saveBookmarks(next);
     return { removed: true, bookmarks: next };
+  });
+}
+
+export async function updateBookmarkInStore(bookmarkId, { url, title, icon, isCustomIcon = false } = {}) {
+  return withBookmarkLock(async () => {
+    const read = readBookmarksStrict();
+    if (!read.ok) {
+      return { updated: false, bookmarks: [], reason: 'corrupted_storage', error: read.error };
+    }
+
+    const latest = read.bookmarks;
+    const index = latest.findIndex((b) => String(b.id) === String(bookmarkId));
+    if (index === -1) {
+      return { updated: false, bookmarks: latest, reason: 'not_found' };
+    }
+
+    const existing = latest[index];
+    let nextUrl = existing.url;
+    if (url !== undefined && url !== null) {
+      nextUrl = normalizeBookmarkUrl(url);
+      if (!nextUrl) {
+        return { updated: false, bookmarks: latest, reason: 'empty_url' };
+      }
+    }
+
+    const urlChanged = nextUrl !== existing.url;
+    let resolvedIcon;
+    if (isCustomIcon && icon && String(icon).trim()) {
+      resolvedIcon = icon;
+    } else if (urlChanged || !isCustomIcon) {
+      // URL 变更或未声明自定义图标时，按最终 URL 重新计算真实 favicon
+      resolvedIcon = getWebsiteIcon(nextUrl);
+    } else {
+      resolvedIcon = existing.icon || getWebsiteIcon(nextUrl);
+    }
+
+    const updatedItem = {
+      ...existing,
+      url: nextUrl,
+      title: title !== undefined ? (String(title).trim() || existing.title) : existing.title,
+      icon: resolvedIcon
+    };
+
+    const next = latest.map((item, i) => (i === index ? updatedItem : item));
+    saveBookmarks(next);
+    return { updated: true, bookmark: updatedItem, bookmarks: next };
+  });
+}
+
+export async function reorderBookmarksInStore(fromIndex, toIndex) {
+  return withBookmarkLock(async () => {
+    const read = readBookmarksStrict();
+    if (!read.ok) {
+      return { reordered: false, bookmarks: [], reason: 'corrupted_storage', error: read.error };
+    }
+
+    const latest = read.bookmarks;
+    const isValidIndex = (value) => Number.isInteger(value) && value >= 0 && value < latest.length;
+    if (!isValidIndex(fromIndex) || !isValidIndex(toIndex)) {
+      return { reordered: false, bookmarks: latest, reason: 'invalid_index' };
+    }
+    if (fromIndex === toIndex) {
+      return { reordered: true, bookmarks: latest };
+    }
+
+    const next = [...latest];
+    const [moved] = next.splice(fromIndex, 1);
+    next.splice(toIndex, 0, moved);
+    saveBookmarks(next);
+    return { reordered: true, bookmarks: next };
   });
 }
